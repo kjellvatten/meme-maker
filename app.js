@@ -197,14 +197,15 @@ function makeBox(l) {
   };
   // Sets the height of a text box. The letters grow and shrink along, as a sticker does.
   const tall = (h, start) => { l.h = limit(h, .03, 2); l.size = limit(start.size * l.h / start.h, 2, 40); };
-  let moved = false, typing = false;
+  let moved = false, typing = false, seen;                             // seen: the text at the last click on it
   box.onfocus = () => pick(l);
   // On click, because on pointerup a phone would move the focus away again. A text box is see-through and may cover a smaller
-  // sticker, so a second click picks that one. A double click does not: people do that to type.
+  // sticker, so a second click without typing in between picks that one. A double click does not: people do that to type.
   box.onclick = e => {
     if (moved || l.media) return;
     const size = other => other.offsetWidth * other.offsetHeight;
-    const under = typing && e.detail < 2 && document.elementsFromPoint(e.clientX, e.clientY).find(other => other.ariaLabel === 'Sticker' && size(other) < size(box));
+    const under = typing && seen === l.text && e.detail < 2 && document.elementsFromPoint(e.clientX, e.clientY).find(other => other.ariaLabel === 'Sticker' && size(other) < size(box));
+    seen = l.text;
     (under || l.card.querySelector('textarea')).focus();
   };
   box.onpointerdown = down => {

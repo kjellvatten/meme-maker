@@ -136,6 +136,14 @@ test('what was touched last lies on top, and small stickers can be moved', async
   await drag([x, y], [x + 60, y]);
   const after = await place();
   assert.ok(after[0] > before[0] + 5 && after[2] === before[2], `${before} -> ${after}`);
+
+  await page.getByRole('button', { name: 'Red arrow' }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.box[aria-label=Sticker]').length === 2);
+  await tab('text');
+  await page.click('#add-text');
+  await page.keyboard.type('hello');
+  await page.locator('.box.on').dblclick();              // on the new text, which lies over the arrow
+  assert.equal(await page.evaluate(() => document.activeElement.value), 'hello');
 });
 
 test('the text size slider and the corner make the letters bigger, and an Å stays whole', async () => {
