@@ -155,9 +155,11 @@ function discard(l) {
   document.querySelector('[name=tab]:checked').focus();
 }
 
-function pick(l) {
+function pick(l, reveal = true) {
   for (const other of meme.layers) for (const e of [other.box, other.card]) e.classList.toggle('on', other === l);
-  if (l) tab(l.media ? 'stickers' : 'text');
+  if (!l) return;
+  tab(l.media ? 'stickers' : 'text');
+  if (reveal) l.card.scrollIntoView({ block: 'nearest' });
 }
 
 function makeBox(l) {
@@ -235,7 +237,7 @@ function makeCard(l) {
       slider(l, 'from', 'Show from', 0, 1, .01, when, () => { l.from = Math.min(l.from, l.to - .01); }),
       slider(l, 'to', 'Until', 0, 1, .01, when, () => { l.to = Math.max(l.to, l.from + .01); })),
     h('button', { className: 'remove', textContent: 'Remove', onclick: () => discard(l) })));
-  card.addEventListener('focusin', () => pick(l));
+  card.addEventListener('focusin', () => pick(l, false));                // it is in view already
   return card;
 }
 
