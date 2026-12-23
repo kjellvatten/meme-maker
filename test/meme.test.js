@@ -19,17 +19,19 @@ before(async () => {
 after(async () => { await browser.close(); server.close(); });
 
 let problems;
-beforeEach(async () => {
+async function visit(options) {
   problems = [];
-  page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  page = await browser.newPage(options);
   page.setDefaultTimeout(10000);
   page.on('pageerror', e => problems.push(e.message));
   await page.route('https://raw.githubusercontent.com/**', route => route.fulfill({ contentType: 'image/svg+xml', body: PICTURE }));
   await page.goto(`http://localhost:${server.address().port}/`);
-});
+}
+beforeEach(() => visit({ viewport: { width: 1200, height: 800 } }));
 afterEach(async () => { await page.close(); assert.deepEqual(problems, []); });
 
 const tab = name => page.click(`#tabs label:has([value=${name}])`);
+const sticker = () => page.locator('.box[aria-label=Sticker]');
 const typed = () => page.locator('#texts textarea').evaluateAll(all => all.map(e => e.value));
 const slide = (name, value) => page.getByRole('slider', { name }).evaluate((e, v) => { e.value = v; e.oninput(); }, value);
 async function open(file = { name: 'a.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(PICTURE) }) {
@@ -40,26 +42,73 @@ async function save(kind) {
   const [download] = await Promise.all([page.waitForEvent('download'), page.click(`#save [value=${kind}]`)]);
   assert.equal(download.suggestedFilename(), 'meme.' + kind);
   saved = fs.readFileSync(await download.path());
-  return saved;
 }
+// Runs `look` in the page on the picture that was saved last. at(x, y) is the colour there, x and y from 0 to 1.
+const inspect = look => page.evaluate(`(async () => {
+  const picture = await createImageBitmap(await (await fetch('/saved')).blob()), { width, height } = picture, c = new OffscreenCanvas(width, height).getContext('2d');
+  c.drawImage(picture, 0, 0);
+  const at = (x, y) => [...c.getImageData(x * width, y * height, 1, 1).data].slice(0, 3).join();
+  const white = (top, bottom) => { const { data } = c.getImageData(0, top * height, width, (bottom - top) * height); let n = 0; for (let i = 0; i < data.length; i += 4) n += data[i] + data[i + 1] + data[i + 2] > 740; return n; };
+  return (${look})({ at, white, width, all: new Uint32Array(c.getImageData(0, 0, width, height).data.buffer) });
+})()`);
+const RED = '204,68,34', BLUE = '34,68,102';             // the two halves of PICTURE
 
 test('a template gets its text boxes, and the text is in the PNG', async () => {
+  await page.fill('#search', 'dont make me');            // the name is "Don't Make Me Tap the Sign"
+  assert.equal(await page.locator('#library .thumb:not([hidden])').count(), 1);
   await page.fill('#search', 'two buttons');
   await page.click('#library .thumb:not([hidden])');
   await page.waitForSelector('body:not(.empty)');
   await tab('text');
   assert.equal((await typed()).length, 3);
   await page.locator('#texts textarea').nth(2).fill('hello');
-  const file = await save('png');
-  assert.equal(file.readUInt32BE(16), 800);              // a 600 pixel picture grows to 800
-  const white = await page.evaluate(async () => {
-    const picture = await createImageBitmap(await (await fetch('/saved')).blob()), c = new OffscreenCanvas(picture.width, picture.height).getContext('2d');
-    c.drawImage(picture, 0, 0);
-    const count = (y, h) => { const { data } = c.getImageData(0, y, picture.width, h); let n = 0; for (let i = 0; i < data.length; i += 4) n += data[i] + data[i + 1] + data[i + 2] > 740; return n; };
-    return { top: count(0, 300), bottom: count(400, picture.height - 400) };
-  });
-  assert.equal(white.top, 0);                            // empty boxes leave nothing in the picture
-  assert.ok(white.bottom > 1000);
+  await save('png');
+  const seen = await inspect(({ white, width }) => ({ width, top: white(0, .5), bottom: white(.7, 1) }));
+  assert.equal(seen.width, 800);                         // a 600 pixel picture grows to 800
+  assert.equal(seen.top, 0);                             // empty boxes leave nothing in the picture
+  assert.ok(seen.bottom > 1000);
+});
+
+test('stickers can be dragged, and looks change the picture', async () => {
+  await open();
+  await tab('stickers');
+  await page.getByRole('button', { name: 'Censor bar' }).click();
+  const box = await sticker().boundingBox(), view = await page.locator('#view').boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(view.x + view.width * .75, view.y + view.height * .7, { steps: 3 });
+  await page.mouse.up();
+  await save('png');
+  const seen = await inspect(({ at }) => [at(.75, .7), at(.47, .47), at(.9, .47)]);
+  assert.deepEqual(seen, ['0,0,0', RED, BLUE]);
+  await tab('styles');
+  const look = name => page.getByRole('button', { name }).click();
+  await look('Black and white');
+  await save('png');
+  const [gray, colours] = await inspect(({ at, all }) => [at(.2, .5).split(','), new Set(all).size]);
+  assert.ok(gray[0] === gray[1] && gray[1] === gray[2] && gray[0] > 0, `gray ${gray}`);
+  await look('Needs more JPEG');
+  await save('png');
+  assert.ok(await inspect(({ all }) => new Set(all).size) > colours + 50);
+});
+
+test('the text size slider makes the letters bigger, and an Å stays whole', async () => {
+  await open();
+  await tab('text');
+  await page.locator('#texts textarea').first().fill('År');
+  const letters = async size => { await slide('Text size', size); await save('png'); return inspect(({ white }) => ({ all: white(0, .6), edge: white(0, .004) })); };
+  const small = await letters(14), big = await letters(28);
+  assert.ok(big.all > small.all * 3, `${small.all} -> ${big.all}`);
+  assert.equal(small.edge + big.edge, 0);
+});
+
+test('on a phone, tapping a text lets you type', async () => {
+  await page.close();
+  await visit({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
+  await open();
+  await page.tap('.box');
+  await page.keyboard.type('hello');
+  assert.deepEqual(await typed(), ['hello', '']);
 });
 
 test('changing the layout keeps what was typed', async () => {
@@ -67,14 +116,20 @@ test('changing the layout keeps what was typed', async () => {
   await tab('text');
   await page.locator('#texts textarea').nth(0).fill('one');
   await page.locator('#texts textarea').nth(1).fill('two');
+  await tab('stickers');
+  await page.getByRole('button', { name: 'Red circle' }).click();
+  const place = () => sticker().evaluate(e => [e.style.left, e.style.top, e.style.width].map(n => Math.round(parseFloat(n)))), before = await place();
   await tab('styles');
   const layout = name => page.click(`#layouts .thumb:has-text("${name}")`);
   await layout('Reaction');
   assert.deepEqual(await typed(), ['one\ntwo']);
+  assert.deepEqual(before, [47, 47, 30]);
+  assert.deepEqual(await place(), [47, 61, 30]);         // still at the same spot of the picture, which moved down
   await layout('Breaking');
   assert.deepEqual(await typed(), ['one', 'two', 'Breaking news', 'Live']);
   await layout('Top and bottom');
   assert.deepEqual(await typed(), ['one', 'two']);
+  assert.deepEqual(await place(), before);
 });
 
 test('text never leaves its box', async () => {
@@ -90,8 +145,11 @@ test('text never leaves its box', async () => {
   assert.deepEqual(bad, []);
 });
 
-test('a still picture with movement becomes a GIF', async () => {
+test('a still picture with movement and an animated sticker becomes a GIF', async () => {
   await open();
+  await tab('stickers');
+  await page.getByRole('button', { name: 'Censor bar' }).click();
+  await page.getByRole('combobox', { name: 'Animation' }).locator('visible=true').selectOption('Blink');
   await tab('video');
   await page.getByRole('combobox', { name: 'Movement' }).selectOption('Pan across');
   await slide('Length', 1.4);
@@ -99,17 +157,56 @@ test('a still picture with movement becomes a GIF', async () => {
   const gif = await page.evaluate(async () => {
     const decoder = new ImageDecoder({ data: await (await fetch('/saved')).arrayBuffer(), type: 'image/gif' });
     await decoder.tracks.ready;
-    const middle = async frameIndex => {                 // where the red half ends
+    const row = async (frameIndex, y) => {
       const { image } = await decoder.decode({ frameIndex }), c = new OffscreenCanvas(image.displayWidth, 1).getContext('2d');
-      c.drawImage(image, 0, -10);
-      const { data } = c.getImageData(0, 0, image.displayWidth, 1);
-      let x = 0; while (data[x * 4] > data[x * 4 + 2]) x++;
-      return x / image.displayWidth;
+      c.drawImage(image, 0, -y);
+      return c.getImageData(0, 0, image.displayWidth, 1).data;
     };
-    return { frames: decoder.tracks.selectedTrack.frameCount, first: await middle(0), last: await middle(19) };
+    const middle = async frame => {                      // where the red half ends
+      const data = await row(frame, 10);
+      let x = 0; while (data[x * 4] > data[x * 4 + 2]) x++;
+      return x / data.length * 4;
+    };
+    const covered = async frame => { const data = await row(frame, 150); return data[4 * 225] + data[4 * 225 + 1] + data[4 * 225 + 2] < 30; };
+    return { frames: decoder.tracks.selectedTrack.frameCount, first: await middle(0), last: await middle(19), blink: [await covered(0), await covered(5), await covered(8)] };
   });
   assert.equal(gif.frames, 20);                          // 1.4 seconds at 70 ms
   assert.ok(gif.first > .6 && gif.last < .4, JSON.stringify(gif));
+  assert.deepEqual(gif.blink, [true, false, true]);      // at 0, 0.35 and 0.56 seconds
+});
+
+test('a template that arrives during a save waits until the file is done', async () => {
+  await open();
+  await tab('video');
+  await slide('Length', 8);
+  await page.route('https://raw.githubusercontent.com/**', async route => {
+    await new Promise(done => setTimeout(done, 200));
+    await route.fulfill({ contentType: 'image/svg+xml', body: PICTURE.replaceAll(/#246|#c42/g, '#0f0') });
+  });
+  await tab('templates');
+  await page.fill('#search', 'two buttons');
+  await page.click('#library .thumb:not([hidden])');
+  await save('gif');
+  const last = await page.evaluate(async () => {
+    const decoder = new ImageDecoder({ data: await (await fetch('/saved')).arrayBuffer(), type: 'image/gif' });
+    await decoder.tracks.ready;
+    const { image } = await decoder.decode({ frameIndex: decoder.tracks.selectedTrack.frameCount - 1 }), c = new OffscreenCanvas(1, 1).getContext('2d');
+    c.drawImage(image, 0, 0);
+    return c.getImageData(0, 0, 1, 1).data[0];
+  });
+  assert.ok(last > 150, 'the file ends with the old, red picture');
+  await page.waitForFunction(() => document.querySelectorAll('.box').length === 3);
+});
+
+test('Cancel stops a save, and the next one works', async () => {
+  await open();
+  await tab('video');
+  await slide('Length', 15);
+  await page.click('#save [value=gif]');
+  await page.click('#cancel');
+  await page.waitForSelector('#working', { state: 'hidden', timeout: 1000 });
+  await slide('Length', .5);
+  await save('mp4');
 });
 
 test('a GIF also moves in a Safari that cannot read its frames', async () => {
@@ -152,6 +249,7 @@ test('a video is trimmed, sped up and keeps its sound', async () => {
   await slide('Start', 1.2);
   await slide('End', 1.8);
   await slide('Speed', 2);
+  await slide('Sound', .5);
   await save('mp4');
   const video = await page.evaluate(async () => {
     const M = await import('/lib/mediabunny.js'), input = new M.Input({ source: new M.BlobSource(await (await fetch('/saved')).blob()), formats: M.ALL_FORMATS });
@@ -163,5 +261,5 @@ test('a video is trimmed, sped up and keeps its sound', async () => {
   });
   assert.ok(Math.abs(video.length - .3) < .04, `length ${video.length}`);     // 0.6 seconds at double speed
   assert.ok(video.first[2] > 200 && video.first[0] < 60, `first frame ${video.first}`);
-  assert.ok(video.loudest > .3, `loudest ${video.loudest}`);
+  assert.ok(video.loudest > .3 && video.loudest < .7, `loudest ${video.loudest}`);
 });

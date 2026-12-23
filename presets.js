@@ -11,7 +11,7 @@ export const FONTS = {
   impact: ['Impact', '% Impact, Anton, sans-serif'],
   sans: ['Arial', 'bold % Arial, Helvetica, sans-serif'],
   serif: ['Times', '% "Times New Roman", Times, serif'],
-  comic: ['Comic Sans', '% "Comic Sans MS", "Comic Sans", "Chalkboard SE", cursive'],
+  comic: ['Comic Sans', '% "Comic Sans MS", "Comic Sans", "Comic Neue", cursive'],
   mono: ['Typewriter', 'bold % "Courier New", monospace'],
 };
 

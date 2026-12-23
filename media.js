@@ -90,7 +90,7 @@ async function openVideo(file) {
       video.currentTime = 1e9;
       await known;
     }
-    if (!video.videoWidth) throw Error('That file has sound but no picture.');
+    if (!video.videoWidth) throw Error('This browser cannot show the picture of that video. An MP4 (H.264) file usually works.');
   } catch (e) {
     close();
     throw e;
@@ -114,7 +114,7 @@ export async function toPng(cv, m, job, t) {
 
 export async function toGif(cv, m, job) {
   const { GIFEncoder, quantize, applyPalette } = await import('./lib/gifenc.js');
-  const DELAY = 70, k = Math.min(1, 480 / Math.max(cv.width, cv.height)), w = Math.round(cv.width * k), h = Math.round(cv.height * k);
+  const DELAY = 70, { W, H } = layout(m), k = Math.min(1, 480 / Math.max(W, H)), w = Math.round(W * k), h = Math.round(H * k);
   const c = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true });
   c.imageSmoothingQuality = 'high';
   const gif = GIFEncoder();
@@ -134,12 +134,14 @@ export async function toGif(cv, m, job) {
   return new Blob([gif.bytes()], { type: 'image/gif' });
 }
 
+const SILENT = 'Saved without sound, because this browser cannot add it.';
+
 export async function toMp4(cv, m, job) {
   if (!window.VideoEncoder) throw Error('This browser cannot make videos. Save a GIF, or use Chrome, Edge or Safari.');
   const M = await import('./lib/mediabunny.js'), FPS = 30, { W: width, H: height } = layout(m);
   const codec = await M.getFirstEncodableVideoCodec(['avc', 'vp9', 'av1'], { width, height });
   if (!codec) throw Error('This browser cannot make a video of this size. Save a GIF instead.');
-  const sound = await soundtrack(M, m);
+  const sound = await soundtrack(M, m, job);
   const soundCodec = sound && await M.getFirstEncodableAudioCodec(['aac', 'opus'], { numberOfChannels: 2, sampleRate: 48000 });
   const out = new M.Output({ format: new M.Mp4OutputFormat({ fastStart: 'in-memory' }), target: new M.BufferTarget() });
   const pictures = new M.CanvasSource(cv, { codec, quality: new M.Quality('high') });
@@ -155,7 +157,7 @@ export async function toMp4(cv, m, job) {
     await out.cancel().catch(() => {});
     throw e;
   }
-  if (sound && !soundCodec) job.warn('Saved without sound, because this browser cannot add it.');
+  if (sound && !soundCodec) job.warn(SILENT);
   return new Blob([out.target.buffer], { type: 'video/mp4' });
 }
 
@@ -191,7 +193,9 @@ async function* videoFrames(m, count, fps) {
   try {
     const track = await input.getPrimaryVideoTrack();
     if (!await track?.canDecode()) throw Error('This browser can play that video but not edit it. An MP4 (H.264) file usually works.');
-    const first = await track.getFirstTimestamp();
+    const first = await track.getFirstTimestamp(), config = await track.getDecoderConfig();
+    // Small videos often do not say which colours they use. A <video> assumes the old TV standard then, the decoder does not.
+    if (!config.colorSpace?.matrix && m.base.h < 720) config.colorSpace = { primaries: 'smpte170m', transfer: 'smpte170m', matrix: 'smpte170m', fullRange: false };
     const times = Array.from({ length: count }, (_, i) => Math.max(first, m.trim[0] + i / fps * m.speed));
     for await (const shot of new M.CanvasSink(track, { poolSize: 2 }).canvasesAtTimestamps(times)) yield shot?.canvas;
   } finally {
@@ -199,12 +203,13 @@ async function* videoFrames(m, count, fps) {
   }
 }
 
-async function soundtrack(M, m) {
+async function soundtrack(M, m, job) {
   if (!m.base.video || !m.volume) return null;
   const input = new M.Input({ source: new M.BlobSource(m.base.file), formats: M.ALL_FORMATS });
   try {
     const track = await input.getPrimaryAudioTrack();
-    if (!await track?.canDecode()) return null;
+    if (!track) return null;
+    if (!await track.canDecode()) return job.warn(SILENT);
     const [from, to] = m.trim, sampleRate = await track.getSampleRate(), numberOfChannels = await track.getNumberOfChannels();
     // One long piece, because many small ones played at another speed would click at every join.
     const piece = new AudioBuffer({ length: Math.ceil((to - from) * sampleRate), numberOfChannels, sampleRate });

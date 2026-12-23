@@ -1,4 +1,4 @@
-import { canShade, draw, duration, isMoving, layout, MOVES, PICTURE_MOVES } from './draw.js';
+import { canShade, draw, duration, isMoving, layout, letterSize, MOVES, PICTURE_MOVES, setLetterSize } from './draw.js';
 import { emoji, open, toGif, toMp4, toPng } from './media.js';
 import { CASES, EMOJI, FONTS, FX, LAYOUTS, LOOKS, STICKER, STICKERS, TEXT } from './presets.js';
 
@@ -43,6 +43,8 @@ function seek(time) {
 }
 
 function play(on) {
+  on &&= !document.hidden;                                            // a save that ends behind another tab must not start the sound
+  if (on && t >= duration(meme)) seek(0);
   playing = on;
   $('play').ariaLabel = on ? 'Pause' : 'Play';
   const video = meme.base.video;
@@ -58,22 +60,24 @@ function play(on) {
 // Call after every change to the meme.
 function changed() {
   dirty = unsaved = true;
+  if (t > duration(meme)) seek(duration(meme));                       // the clip got shorter
   const { W, H } = layout(meme), moving = isMoving(meme);
   $('meme').style.setProperty('--shape', W / H);
   $('time').max = duration(meme);
   for (const l of meme.layers) l.show();
   if (moving === $('bar').hidden) {
     $('bar').hidden = !moving;
-    if (moving) play(!matchMedia('(prefers-reduced-motion: reduce)').matches);
-    else { play(false); t = 0; }
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    play(moving && !calm);
+    seek(moving && calm && !meme.base.dur ? duration(meme) / 2 : 0);  // halfway, because a text that fades in is not there at the start
   }
   document.body.classList.toggle('moving', moving);
 }
 
-function note(text) {
+function note(text, stays) {
   $('note').value = text;
   clearTimeout(note.timer);
-  note.timer = setTimeout(() => $('note').value = '', 8000);
+  if (!stays) note.timer = setTimeout(() => $('note').value = '', 8000);
 }
 
 const tab = name => { document.querySelector(`[name=tab][value=${name}]`).checked = true; };
@@ -98,12 +102,13 @@ const seconds = n => n.toFixed(1) + ' s', percent = n => Math.round(n * 100) + '
 
 // ---------- Opening a picture, GIF or video ----------
 
-let latest = 0;
+let latest = 0, saving;                                                // saving: the save that runs now. Nothing new comes into the meme before it ends.
 async function use(getBlob, boxes) {
   const mine = ++latest;
-  note('Opening…');
+  note('Opening…', true);
   try {
     const media = await open(await getBlob());
+    await saving;
     if (mine !== latest) return media.close?.();                      // something else was picked in the meantime
     meme.base?.close?.();
     Object.assign(meme, { base: media, dur: media.dur || 3, trim: [0, media.dur], speed: 1, volume: 1, move: 'None' });
@@ -173,16 +178,19 @@ function makeBox(l) {
     box.dataset.hint = l.media || l.text ? '' : l.hint;
     box.ariaLabel = l.media ? 'Sticker' : 'Text: ' + (l.text || l.hint);
   };
+  let moved = false;
   box.onfocus = () => pick(l);
+  box.onclick = () => { if (!moved && !l.media) l.card.querySelector('textarea').focus(); };     // on pointerup, a phone would move the focus away again
   box.onpointerdown = down => {
+    if (down.button) return;
     const grip = down.target.className, area = $('meme').getBoundingClientRect(), start = { x: l.x, y: l.y, rot: l.rot };
     const middle = { x: area.left + l.x * area.width, y: area.top + l.y * area.height };
     const angle = e => Math.atan2(e.clientY - middle.y, e.clientX - middle.x) * 180 / Math.PI;
-    let moved = false;
+    moved = false;
     pick(l);
     box.setPointerCapture(down.pointerId);
     box.onpointermove = e => {
-      if (!moved && Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < 4) return;
+      if (!moved && Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < (e.pointerType === 'touch' ? 10 : 4)) return;
       moved = true;
       const dx = e.clientX - middle.x, dy = e.clientY - middle.y, a = l.rot * Math.PI / 180;
       if (grip === 'turn') {
@@ -198,10 +206,7 @@ function makeBox(l) {
       refresh();
       changed();
     };
-    box.onpointerup = box.onpointercancel = up => {
-      box.onpointermove = box.onpointerup = box.onpointercancel = null;
-      if (up.type === 'pointerup' && !moved && !l.media) l.card.querySelector('textarea').focus();
-    };
+    box.onpointerup = box.onpointercancel = () => { box.onpointermove = null; };
   };
   box.onkeydown = e => {
     const step = { ArrowLeft: [-.01, 0], ArrowRight: [.01, 0], ArrowUp: [0, -.01], ArrowDown: [0, .01] }[e.key];
@@ -218,17 +223,18 @@ function makeBox(l) {
 
 function makeCard(l) {
   const when = n => seconds(n * duration(meme));
+  const letters = { get size() { return letterSize(meme, l); }, set size(size) { setLetterSize(meme, l, size); } };
   const card = h('div', { className: 'card' });
   if (!l.media) {
     const text = h('textarea', { rows: 2, value: l.text, placeholder: l.hint, ariaLabel: 'Text' });
-    text.oninput = () => { l.text = text.value; changed(); };
+    text.oninput = () => { l.text = text.value; refresh(); changed(); };
     card.append(text);
   }
   card.append(h('div', { className: 'more' },
     ...(l.media ? [slider(l, 'w', 'Size', .03, 2, .01, percent)] : [
       choose(l, 'font', 'Font', names(FONTS)), choose(l, 'case', 'Letters', names(CASES)),
       colour(l, 'color', 'Colour'), colour(l, 'edge', 'Outline'),
-      slider(l, 'size', 'Text size', 2, 40, 1), slider(l, 'outline', 'Outline width', 0, 20, 1),
+      slider(letters, 'size', 'Text size', 2, 40, 1, Math.round), slider(l, 'outline', 'Outline width', 0, 20, 1),
       choose(l, 'align', 'Align', [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']]),
     ]),
     slider(l, 'rot', 'Rotate', -180, 180, 1, n => n + '°'),
@@ -266,24 +272,43 @@ const place = (boxes, m = meme) => boxes.map(box => {
 });
 
 const spot = () => { const step = meme.layers.length % 6 * .06; return { x: .35 + step, y: .35 + step }; };   // not all on one pile
-const sticker = async getMedia => {
-  try { pick(add({ media: await getMedia(), ...spot() })); } catch (e) { note(e.message); }
-};
+async function sticker(getMedia) {
+  try {
+    const media = await getMedia();
+    await saving;
+    if (media.dur && !isMoving(meme)) {                                // a still picture becomes a clip that ends when the GIF does
+      meme.dur = Math.ceil(3 / media.dur) * media.dur;
+      clipControls();
+    }
+    pick(add({ media, ...spot() }));
+  } catch (e) {
+    note(e.message);
+  }
+}
 
 // ---------- Styles ----------
 
 const framed = ({ pad = [0, 0, 0, 0], bg = '#ffffff', line = '' }) => ({ pad, bg, line });
-const frame = style => Object.assign(meme, framed(style));
+// A sticker keeps its place on the picture when the space around the picture changes from layout a to b.
+const follow = (l, a, b) => ({
+  x: (b.x + (l.x * a.W - a.x) / a.w * b.w) / b.W, y: (b.y + (l.y * a.H - a.y) / a.h * b.h) / b.H, w: l.w * a.W / a.w * b.w / b.W,
+});
+const stickers = () => meme.layers.filter(l => l.media);
+function frame(style) {
+  const before = layout(meme);
+  Object.assign(meme, framed(style));
+  for (const l of stickers()) Object.assign(l, follow(l, before, layout(meme)));
+}
 const look = ({ name, ...fx }) => ({ ...neutral, ...fx });
 
-function styleButton(name, version, apply) {
-  const button = h('button', { className: 'thumb', version, onclick: () => { apply(); refresh(); changed(); thumbnails(); } }, h('canvas'), h('span', { textContent: name }));
-  return button;
-}
+const styleButton = (name, version, apply) => h('button', { className: 'thumb', version, onclick: () => { apply(); refresh(); changed(); thumbnails(); } }, h('canvas'), h('span', { textContent: name }));
 $('layouts').append(...Object.values(LAYOUTS).map(style => styleButton(style.name,
   () => {
     const m = { ...meme, ...framed(style) };
-    return { ...m, layers: fill(place(style.text, m), typed()).map(box => ({ ...TEXT, ...box, text: box.text || box.hint })) };
+    return { ...m, layers: [
+      ...stickers().map(l => ({ ...l, ...follow(l, layout(meme), layout(m)) })),
+      ...fill(place(style.text, m), typed()).map(box => ({ ...TEXT, ...box, text: box.text || box.hint })),
+    ] };
   },
   () => { frame(style); arrange(style.text); })));
 $('looks').append(...Object.values(LOOKS).map(style => styleButton(style.name,
@@ -302,7 +327,7 @@ $('tabs').onchange = thumbnails;
 $('fx').append(...Object.entries(FX).map(([key, [label, min, max]]) => slider(meme.fx, key, label, min, max, 1)));
 $('all').onchange = () => { meme.fx.all = $('all').checked; changed(); };
 $('reset').onclick = () => { Object.assign(meme.fx, neutral); $('all').checked = false; refresh(); changed(); };
-$('no-graphics').hidden = canShade;
+for (const hint of document.querySelectorAll('.no-graphics')) hint.hidden = canShade;
 
 function clipControls() {
   const { video, dur } = meme.base, { trim } = meme, short = Math.min(.1, dur);
@@ -310,7 +335,7 @@ function clipControls() {
   $('clip').replaceChildren(choose(meme, 'move', 'Movement', names(PICTURE_MOVES)), ...(video ? [
     slider(trim, 0, 'Start', 0, dur, .05, seconds, () => { trim[0] = Math.min(trim[0], trim[1] - short); seek(0); }),
     slider(trim, 1, 'End', 0, dur, .05, seconds, () => { trim[1] = Math.max(trim[1], trim[0] + short); seek(Math.max(0, duration(meme) - (playing ? .5 : .05))); }),
-    slider(meme, 'speed', 'Speed', .25, 4, .05, n => n + '×', live),
+    slider(meme, 'speed', 'Speed', .25, 4, .05, n => n + '×', () => { t = Math.max(0, (video.currentTime - trim[0]) / meme.speed); live(); }),
     slider(meme, 'volume', 'Sound', 0, 1, .01, percent, live),
   ] : [slider(meme, 'dur', 'Length', .2, Math.max(15, dur), .1, seconds)]));
 }
@@ -318,7 +343,7 @@ function clipControls() {
 // ---------- Saving ----------
 
 const MAKE = { png: toPng, gif: toGif, mp4: toMp4 };
-for (const button of $('save').querySelectorAll('button')) button.onclick = () => save(button.value);
+for (const button of $('save').querySelectorAll('button')) button.onclick = () => { saving = save(button.value); };
 
 async function save(kind) {
   if (!meme.base) return note('Pick a picture first.');
@@ -331,6 +356,7 @@ async function save(kind) {
   $('working').oncancel = $('cancel').onclick = () => stop.abort();
   if (kind !== 'png') $('working').showModal();
   try {
+    await document.fonts.ready;
     const file = await MAKE[kind]($('view'), meme, job, now);
     const link = h('a', { href: URL.createObjectURL(file), download: 'meme.' + kind });
     link.click();
@@ -363,9 +389,11 @@ function receive(data) {
   if (meme.base && !file.type.startsWith('video/')) sticker(() => open(file));
   else use(() => file);
 }
-document.ondragover = e => e.preventDefault();
-document.ondrop = e => { e.preventDefault(); receive(e.dataTransfer); };
-document.onpaste = e => receive(e.clipboardData);
+// Text that lands in a text field belongs there, also when a picture comes with it, as from Excel.
+const forField = (e, data) => e.target.closest?.('textarea, [type=search]') && data.types.includes('text/plain');
+document.ondragover = e => { if (!forField(e, e.dataTransfer)) e.preventDefault(); };
+document.ondrop = e => { if (forField(e, e.dataTransfer)) return; e.preventDefault(); receive(e.dataTransfer); };
+document.onpaste = e => { if (!forField(e, e.clipboardData)) receive(e.clipboardData); };
 window.onbeforeunload = e => { if (meme.base && unsaved) e.preventDefault(); };
 document.onvisibilitychange = () => { if (document.hidden && meme.base) play(false); };
 document.fonts.onloadingdone = () => { dirty = true; };
@@ -378,20 +406,22 @@ $('emoji').append(...EMOJI.map(character => h('button', { textContent: character
 
 // ---------- The template library ----------
 
-const { source, items } = await (await fetch('templates.json')).json();
+const { source, items } = await fetch('templates.json').then(answer => answer.json()).catch(() => ({ items: [] }));
+if (!items.length) note('The meme library did not load. Reload the page to try again, or open your own picture.', true);
+const plain = text => text.toLowerCase().replace(/['’]/g, '');
 // Fetches a thumbnail when it is nearly in view: loading="lazy" would fetch 20 MB of full-size pictures up front.
 const nearby = new IntersectionObserver(seen => {
   for (const { isIntersecting, target } of seen) if (isIntersecting) { target.src = target.thumb; nearby.unobserve(target); }
 }, { root: $('templates'), rootMargin: '200px' });
 for (const item of items) {
   $('library').append(h('button', {
-    className: 'thumb', words: `${item.name} ${item.also}`.toLowerCase(),
+    className: 'thumb', words: plain(`${item.name} ${item.also}`),
     onclick: () => use(() => download(source + item.img), item.text),
   }, h('img', { alt: '', thumb: source + (item.thumb ?? item.img) }), h('span', { textContent: item.name })));
   nearby.observe($('library').lastChild.firstChild);
 }
 $('search').oninput = () => {
-  const words = $('search').value.toLowerCase().split(' ');
+  const words = plain($('search').value).split(' ');
   for (const button of $('library').children) button.hidden = !words.every(word => button.words.includes(word));
   $('none').hidden = !![...$('library').children].some(button => !button.hidden);
 };

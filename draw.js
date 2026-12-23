@@ -24,7 +24,7 @@ export const PICTURE_MOVES = {
   None: () => ({}),
   'Slow zoom in': (t, d) => ({ s: 1 + .4 * t / d }),
   'Slow zoom out': (t, d) => ({ s: 1.4 - .4 * t / d }),
-  'Dramatic zoom': (t, d) => ({ s: 1 + .5 * Math.floor(3 * t / d) }),
+  'Dramatic zoom': (t, d) => ({ s: 1 + .5 * Math.min(2, Math.floor(3 * t / d)) }),
   'Pan across': (t, d) => ({ s: 1.25, x: .125 - .25 * t / d }),
   Shake: t => ({ s: 1.08, x: .02 * wave(t, 9), y: .02 * wave(t + .04, 7), r: .6 * wave(t, 8) }),
   Pulse: t => ({ s: 1.06 + .06 * wave(t) }),
@@ -103,13 +103,17 @@ function drawLayer(c, l, t, d, W, H) {
 }
 
 const LINE = 1.15;   // line height in letter heights
+const FILL = .95;    // how much of its box a text may fill
 
 function drawText(c, l, w, h, max, chars = Infinity) {
   if (l.bg) { c.fillStyle = l.bg; c.fillRect(-w / 2, -h / 2, w, h); }
   if (!l.text.trim()) return;
-  const inner = w * .95, { size, lines } = fit(c, CASES[l.case][1](l.text), FONTS[l.font][1], inner, h * .95, max);
-  const middle = c.measureText('H').actualBoundingBoxAscent / 2;
-  Object.assign(c, { fillStyle: l.color, strokeStyle: l.edge, lineWidth: size * l.outline / 50, lineJoin: 'round' });
+  const inner = w * FILL, { size, lines } = fit(c, CASES[l.case][1](l.text), FONTS[l.font][1], inner, h * FILL, max);
+  const edge = size * l.outline / 50, top = c.measureText(lines[0]).actualBoundingBoxAscent + edge / 2;
+  let middle = c.measureText('H').actualBoundingBoxAscent / 2;
+  // Letters like Å are taller. They push the text down before they stick out of the box, where the picture may end.
+  middle += Math.max(0, top - middle + (lines.length - 1) / 2 * size * LINE - h / 2);
+  Object.assign(c, { fillStyle: l.color, strokeStyle: l.edge, lineWidth: edge, lineJoin: 'round' });
   lines.forEach((line, i) => {
     const wide = c.measureText(line).width, letters = [...line];
     const x = { left: -inner / 2, center: -wide / 2, right: inner / 2 - wide }[l.align];
@@ -138,7 +142,7 @@ export function fit(c, text, font, w, h, max) {
   return best;
 }
 
-export const wrap = (text, fits) => text.split('\n').flatMap(paragraph => {
+const wrap = (text, fits) => text.split('\n').flatMap(paragraph => {
   const lines = [''];
   for (const word of paragraph.split(' ')) {
     const longer = lines.at(-1) && lines.at(-1) + ' ' + word;
@@ -148,6 +152,26 @@ export const wrap = (text, fits) => text.split('\n').flatMap(paragraph => {
   }
   return lines;
 });
+
+const ruler = canvas().getContext('2d');
+
+// The size that the letters of l really have, in percent of the meme's shorter side. A small box makes them smaller than l.size.
+export function letterSize(m, l) {
+  const { W, H } = layout(m), unit = Math.min(W, H) / 100;
+  return fit(ruler, CASES[l.case][1](l.text || l.hint), FONTS[l.font][1], l.w * W * FILL, l.h * H * FILL, l.size * unit).size / unit;
+}
+
+// Sets the size of the letters, and makes the box large enough for them.
+export function setLetterSize(m, l, size) {
+  const { W, H } = layout(m), px = Math.min(W, H) / 100 * size, text = CASES[l.case][1](l.text || l.hint);
+  const wide = s => ruler.measureText(s).width / FILL / W, inside = (n, side) => Math.min(1 - side / 2, Math.max(side / 2, n));
+  ruler.font = FONTS[l.font][1].replace('%', px + 'px');
+  l.size = size;
+  const w = Math.min(1, 1.001 * Math.max(...text.split(/\s/).map(wide)));
+  if (w > l.w) { l.w = w; l.x = inside(l.x, w); }
+  const h = Math.min(1, 1.001 * wrap(text, s => wide(s) <= l.w).length * px * LINE / FILL / H);
+  if (h > l.h) { l.h = h; l.y = inside(l.y, h); }
+}
 
 // ---------- The sliders. A shader, because Safari has no canvas filters. ----------
 
@@ -204,6 +228,7 @@ export const canShade = !!gl;
 
 function shade(src, fx, t) {
   if (gl.isContextLost()) startGL();                     // phones drop it when the page is in the background
+  if (!gl) return src;
   const { width: w, height: h } = src, unit = Math.max(w, h) / 1000;   // keeps an effect equally strong at every size
   if (gl.canvas.width !== w || gl.canvas.height !== h) Object.assign(gl.canvas, { width: w, height: h });
   gl.viewport(0, 0, w, h);
@@ -221,7 +246,7 @@ function shade(src, fx, t) {
 
 async function effects(src, fx, t) {
   if (Object.keys(FX).every(key => fx[key] === FX[key][3])) return src;
-  const out = canShade ? shade(src, fx, t) : src;
+  const out = gl ? shade(src, fx, t) : src;
   if (!fx.jpeg) return out;
   const amount = fx.jpeg / 100, w = Math.ceil(src.width * (1 - amount * .6)), h = Math.ceil(src.height * (1 - amount * .6));
   sized(small, w, h).drawImage(out, 0, 0, w, h);         // a smaller JPEG has bigger blocks once it is stretched again
