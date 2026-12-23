@@ -197,31 +197,39 @@ function makeBox(l) {
   };
   // Sets the height of a text box. The letters grow and shrink along, as a sticker does.
   const tall = (h, start) => { l.h = limit(h, .03, 2); l.size = limit(start.size * l.h / start.h, 2, 40); };
-  let moved = false;
+  let moved = false, typing = false;
   box.onfocus = () => pick(l);
-  box.onclick = () => { if (!moved && !l.media) l.card.querySelector('textarea').focus(); };     // on pointerup, a phone would move the focus away again
+  // On click, because on pointerup a phone would move the focus away again. A text box is see-through and may cover a smaller
+  // sticker, so a second click picks that one. A double click does not: people do that to type.
+  box.onclick = e => {
+    if (moved || l.media) return;
+    const size = other => other.offsetWidth * other.offsetHeight;
+    const under = typing && e.detail < 2 && document.elementsFromPoint(e.clientX, e.clientY).find(other => other.ariaLabel === 'Sticker' && size(other) < size(box));
+    (under || l.card.querySelector('textarea')).focus();
+  };
   box.onpointerdown = down => {
     if (down.button || !down.isPrimary) return;                        // only the first finger moves things
     const grip = down.target.className, area = $('meme').getBoundingClientRect(), start = { ...l };
     const middle = { x: area.left + l.x * area.width, y: area.top + l.y * area.height };
     const angle = e => Math.atan2(e.clientY - middle.y, e.clientX - middle.x) * 180 / Math.PI;
     moved = false;
+    typing = document.activeElement === l.card.querySelector('textarea');
     pick(l);
     box.setPointerCapture(down.pointerId);
     box.onpointermove = e => {
       if (!e.isPrimary) return;
       if (!moved && Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < (e.pointerType === 'touch' ? 10 : 4)) return;
       moved = true;
-      const dx = e.clientX - middle.x, dy = e.clientY - middle.y, a = l.rot * Math.PI / 180;
+      const dx = e.clientX - down.clientX, dy = e.clientY - down.clientY, a = l.rot * Math.PI / 180;
       if (grip === 'turn') {
         const turn = (start.rot + angle(e) - angle(down) + 540) % 360 - 180;
         l.rot = Math.abs(turn) < 3 ? 0 : Math.round(turn);
       } else if (grip === 'size') {
-        l.w = limit(2 * Math.abs(dx * Math.cos(a) + dy * Math.sin(a)) / area.width, .03, 2);
-        if (!l.media) tall(2 * Math.abs(dy * Math.cos(a) - dx * Math.sin(a)) / area.height, start);
+        l.w = limit(start.w + 2 * (dx * Math.cos(a) + dy * Math.sin(a)) / area.width, .03, 2);
+        if (!l.media) tall(start.h + 2 * (dy * Math.cos(a) - dx * Math.sin(a)) / area.height, start);
       } else {
-        l.x = limit(start.x + (e.clientX - down.clientX) / area.width, 0, 1);
-        l.y = limit(start.y + (e.clientY - down.clientY) / area.height, 0, 1);
+        l.x = limit(start.x + dx / area.width, 0, 1);
+        l.y = limit(start.y + dy / area.height, 0, 1);
       }
       refresh();
       changed();
@@ -283,7 +291,7 @@ function arrange(boxes) {
   const filled = fill(place(boxes), typed());
   for (const l of meme.layers.filter(l => !l.media)) remove(l);
   filled.forEach(add);
-  stickers().forEach(raise);                                           // or the new boxes would lie over them, out of reach
+  stickers().sort((a, b) => a.z - b.z).forEach(raise);                                           // or the new boxes would lie over them, out of reach
 }
 
 // Boxes that belong in the empty space above or below the picture get their place in the whole meme.
@@ -385,7 +393,7 @@ async function save(kind) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);
     unsaved = false;
-    const gaps = meme.layers.some(l => !l.media && !l.text) ? ' Empty text boxes are not in it.' : '';
+    const gaps = meme.layers.some(l => !l.media && !l.text) ? ' The example texts are not in it.' : '';
     note(warning || `Saved meme.${kind} (${(file.size / 1e6).toFixed(1)} MB).${gaps}`);
   } catch (e) {
     if (!stop.signal.aborted) note(e.message);

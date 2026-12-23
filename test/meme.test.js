@@ -95,6 +95,16 @@ test('stickers can be dragged, and looks change the picture', async () => {
   await look('Needs more JPEG');
   await save('png');
   assert.ok(await inspect(({ all }) => new Set(all).size) > colours + 50);
+
+  await tab('stickers');
+  await page.getByRole('button', { name: 'Red circle' }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.box[aria-label=Sticker]').length === 2);
+  await sticker().first().click();
+  const order = () => sticker().evaluateAll(all => all[0].style.zIndex - all[1].style.zIndex > 0);
+  assert.ok(await order());
+  await tab('styles');
+  await look('Reaction image');
+  assert.ok(await order());                              // a new layout does not change which one lies on top
 });
 
 test('what was touched last lies on top, and small stickers can be moved', async () => {
@@ -106,7 +116,7 @@ test('what was touched last lies on top, and small stickers can be moved', async
   await slide('Size', 1);
   const white = async () => { await save('png'); return inspect(({ white }) => white(.4, .56)); };
   assert.equal(await white(), 0);
-  const text = page.locator('.box').first(), top = await middle(text);
+  const text = page.locator('.box[aria-label^=Text]').first(), top = await middle(text);
   await drag(top, await middle(sticker()));
   assert.ok(await white() > 1000);
 
@@ -116,6 +126,11 @@ test('what was touched last lies on top, and small stickers can be moved', async
   await page.getByRole('button', { name: 'Top and bottom text' }).click();
   await page.locator('#stage').click({ position: { x: 2, y: 2 } });
   await sticker().click();                               // the new text boxes do not lie over it
+  assert.ok(await page.locator('#pasted .card.on').isVisible());
+  await slide('Size', .3);
+  await text.click({ position: { x: 20, y: 20 } });
+  await sticker().click({ force: true });                // the text was touched last and lies over it: a second click gets through
+  assert.ok(await page.locator('#pasted .card.on').isVisible());
   await slide('Size', .05);
   const [x, y] = await middle(sticker()), before = await place();
   await drag([x, y], [x + 60, y]);
@@ -134,7 +149,12 @@ test('the text size slider and the corner make the letters bigger, and an Å sta
   assert.ok(big.all > small.all * 3, `${small.all} -> ${big.all}`);
   assert.equal(small.edge + big.edge, 0);
   await slide('Text size', 14);
-  const [x, y] = await middle(page.locator('.box.on .size')), half = await page.locator('.box.on').evaluate(e => e.offsetHeight / 2);
+  const height = () => page.locator('.box.on').evaluate(e => e.offsetHeight), full = await height();
+  let [x, y] = await middle(page.locator('.box.on .size'));
+  await drag([x + 14, y + 14], [x + 4, y + 14]);         // taken beside the grip, and only moved sideways
+  assert.equal(await height(), full);
+  [x, y] = await middle(page.locator('.box.on .size'));
+  const half = full / 2;
   await drag([x, y], [x, y + half / 2]);
   const dragged = await letters();
   assert.ok(dragged.all > small.all * 1.8, `${small.all} -> ${dragged.all}`);
@@ -149,6 +169,11 @@ test('on a phone, tapping a text lets you type, and only the first finger moves 
   assert.deepEqual(await typed(), ['hello', '']);
   await tab('stickers');
   await page.getByRole('button', { name: 'Red circle' }).click();
+  await slide('Size', .05);
+  const start = await middle(sticker());
+  await drag(start, [start[0] + 40, start[1]]);
+  assert.equal((await place())[2], 5);                   // moved, not resized, although it is only 18 pixels wide
+  await slide('Size', .3);
   const [x, y] = await middle(sticker()), before = await place(), devtools = await page.context().newCDPSession(page);
   const touch = (type, ...fingers) => devtools.send('Input.dispatchTouchEvent', { type, touchPoints: fingers.map((x, id) => ({ x, y, id })) });
   await touch('touchStart', x - 30);
@@ -191,7 +216,7 @@ test('changing the layout keeps texts and stickers; after a save, the next pictu
   await page.waitForFunction(() => document.querySelectorAll('.box').length === 2);
   assert.deepEqual(await typed(), ['', '']);             // the last meme was saved, so this one starts clean
   await save('png');
-  assert.match(await page.locator('#note').innerText(), /Empty text boxes are not in it/);
+  assert.match(await page.locator('#note').innerText(), /example texts are not in it/);
 });
 
 test('text never leaves its box', async () => {
