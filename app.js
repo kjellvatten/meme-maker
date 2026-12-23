@@ -82,8 +82,8 @@ const tabOpen = name => document.querySelector(`[name=tab][value=${name}]`).chec
 // ---------- Controls tied to a value: obj[key] ----------
 
 function control(input, obj, key, label, show = () => '', after = () => {}) {
-  const out = h('output');
-  input.sync = () => { input.value = obj[key]; out.value = show(obj[key]); };
+  const out = h('span', { ariaHidden: 'true' });                         // not an <output>: that would take the label away from the input
+  input.sync = () => { input.value = obj[key]; out.textContent = show(obj[key]); };
   input.oninput = () => { obj[key] = input.type === 'range' ? +input.value : input.value; after(); refresh(); changed(); };
   input.sync();
   return h('label', { className: 'field' }, label, out, input);
@@ -123,6 +123,7 @@ async function use(getBlob, boxes) {
 
 async function download(url) {
   const answer = await fetch(url).catch(() => null);
+  if (answer?.status === 429) throw Error('GitHub sends no more template pictures for a while. Try again in a few minutes, or open your own.');
   if (!answer?.ok) throw Error('Could not load that. Check your connection and try again.');
   return answer.blob();
 }
@@ -148,6 +149,12 @@ function remove(l) {
   changed();
 }
 
+// When a person removes one: keeps the keyboard focus among the tools instead of losing it with the box.
+function discard(l) {
+  remove(l);
+  document.querySelector('[name=tab]:checked').focus();
+}
+
 function pick(l) {
   for (const other of meme.layers) for (const e of [other.box, other.card]) e.classList.toggle('on', other === l);
   if (l) tab(l.media ? 'stickers' : 'text');
@@ -166,8 +173,9 @@ function makeBox(l) {
   };
   box.onfocus = () => pick(l);
   box.onpointerdown = down => {
-    const grip = down.target.className, area = $('meme').getBoundingClientRect(), start = { x: l.x, y: l.y };
+    const grip = down.target.className, area = $('meme').getBoundingClientRect(), start = { x: l.x, y: l.y, rot: l.rot };
     const middle = { x: area.left + l.x * area.width, y: area.top + l.y * area.height };
+    const angle = e => Math.atan2(e.clientY - middle.y, e.clientX - middle.x) * 180 / Math.PI;
     let moved = false;
     pick(l);
     box.setPointerCapture(down.pointerId);
@@ -176,7 +184,7 @@ function makeBox(l) {
       moved = true;
       const dx = e.clientX - middle.x, dy = e.clientY - middle.y, a = l.rot * Math.PI / 180;
       if (grip === 'turn') {
-        const turn = (Math.atan2(dy, dx) * 180 / Math.PI + 90 + 540) % 360 - 180;    // the grip is above the box
+        const turn = (start.rot + angle(e) - angle(down) + 540) % 360 - 180;
         l.rot = Math.abs(turn) < 3 ? 0 : Math.round(turn);
       } else if (grip === 'size') {
         l.w = limit(2 * Math.abs(dx * Math.cos(a) + dy * Math.sin(a)) / area.width, .03, 2);
@@ -195,7 +203,7 @@ function makeBox(l) {
   };
   box.onkeydown = e => {
     const step = { ArrowLeft: [-.01, 0], ArrowRight: [.01, 0], ArrowUp: [0, -.01], ArrowDown: [0, .01] }[e.key];
-    if (e.key === 'Delete' || e.key === 'Backspace') remove(l);
+    if (e.key === 'Delete' || e.key === 'Backspace') discard(l);
     else if (!step) return;
     else if (e.shiftKey) { l.w = limit(l.w + step[0], .03, 2); if (!l.media) l.h = limit(l.h + step[1], .03, 2); }
     else { l.x = limit(l.x + step[0], 0, 1); l.y = limit(l.y + step[1], 0, 1); }
@@ -226,7 +234,7 @@ function makeCard(l) {
     h('div', { className: 'timing' },
       slider(l, 'from', 'Show from', 0, 1, .01, when, () => { l.from = Math.min(l.from, l.to - .01); }),
       slider(l, 'to', 'Until', 0, 1, .01, when, () => { l.to = Math.max(l.to, l.from + .01); })),
-    h('button', { className: 'remove', textContent: 'Remove', onclick: () => remove(l) })));
+    h('button', { className: 'remove', textContent: 'Remove', onclick: () => discard(l) })));
   card.addEventListener('focusin', () => pick(l));
   return card;
 }

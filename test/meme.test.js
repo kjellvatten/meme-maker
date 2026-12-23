@@ -31,7 +31,7 @@ afterEach(async () => { await page.close(); assert.deepEqual(problems, []); });
 
 const tab = name => page.click(`#tabs label:has([value=${name}])`);
 const typed = () => page.locator('#texts textarea').evaluateAll(all => all.map(e => e.value));
-const slide = (label, value) => page.locator('.field', { hasText: label }).locator('visible=true').locator('input').evaluate((e, v) => { e.value = v; e.oninput(); }, value);
+const slide = (name, value) => page.getByRole('slider', { name }).evaluate((e, v) => { e.value = v; e.oninput(); }, value);
 async function open(file = { name: 'a.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(PICTURE) }) {
   await page.setInputFiles('#file', file);
   await page.waitForSelector('body:not(.empty)');
@@ -93,7 +93,7 @@ test('text never leaves its box', async () => {
 test('a still picture with movement becomes a GIF', async () => {
   await open();
   await tab('video');
-  await page.locator('#clip select').selectOption('Pan across');
+  await page.getByRole('combobox', { name: 'Movement' }).selectOption('Pan across');
   await slide('Length', 1.4);
   await save('gif');
   const gif = await page.evaluate(async () => {

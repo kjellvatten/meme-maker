@@ -162,18 +162,18 @@ uniform vec2 size;
 uniform float unit, seed, bright, contrast, sat, hue, blur, sharp, noise, pixel;
 in vec2 uv;
 out vec4 color;
-vec3 soft(vec2 p, float radius) {            // weighted average of the area around p
-  vec3 sum = vec3(0); float total = 0., lod = log2(max(radius * .5, 1.));
-  for (int i = 0; i < 49; i++) {
-    vec2 d = vec2(i % 7, i / 7) - 3.; float weight = exp(-dot(d, d) / 4.5);
-    sum += textureLod(img, p + d / 3. * radius / size, lod).rgb * weight; total += weight;
+vec3 soft(vec2 p, float radius, int n) {     // weighted average of the area around p, from 2n + 1 by 2n + 1 samples
+  vec3 sum = vec3(0); float total = 0., lod = log2(max(radius / float(n), 1.));
+  for (int y = -n; y <= n; y++) for (int x = -n; x <= n; x++) {
+    vec2 d = vec2(x, y) / float(n); float weight = exp(-2. * dot(d, d));
+    sum += textureLod(img, p + d * radius / size, lod).rgb * weight; total += weight;
   }
   return sum / total;
 }
 void main() {
   vec2 p = pixel > 1. ? (floor(uv * size / pixel) + .5) * pixel / size : uv;
-  vec3 c = blur > 0. ? soft(p, blur) : textureLod(img, p, pixel > 1. ? log2(pixel) : 0.).rgb;
-  if (sharp > 0.) c += (c - soft(p, 3. * unit)) * sharp;
+  vec3 c = blur > 0. ? soft(p, blur, 2) : textureLod(img, p, pixel > 1. ? log2(pixel) : 0.).rgb;
+  if (sharp > 0.) c += (c - soft(p, 3. * unit, 1)) * sharp;
   c = (c * bright - .5) * contrast + .5;
   c = mix(vec3(dot(c, vec3(.299, .587, .114))), c, sat);
   vec3 axis = vec3(.57735);

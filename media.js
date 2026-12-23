@@ -75,15 +75,15 @@ async function* readGif(blob) {
 
 async function openVideo(file) {
   const video = document.createElement('video'), src = URL.createObjectURL(file);
-  Object.assign(video, { playsInline: true, muted: true, autoplay: true, preservesPitch: false, src });
+  Object.assign(video, { playsInline: true, muted: true, preservesPitch: false, src });
   const close = () => { video.removeAttribute('src'); video.load(); URL.revokeObjectURL(src); };
   const next = event => new Promise((done, fail) => {
     video.addEventListener(event, done, { once: true });
     video.addEventListener('error', () => fail(Error('This browser cannot play that video. An MP4 file usually works.')), { once: true });
   });
   try {
+    video.play().catch(() => {});                                         // iPhones load nothing before this
     await next('loadeddata');
-    video.autoplay = false;
     video.pause();
     if (!isFinite(video.duration)) {                                      // screen recordings often do not know their length
       const known = next('durationchange');
@@ -122,7 +122,8 @@ export async function toGif(cv, m, job) {
   for await (const _ of frames(cv, m, 1000 / DELAY, job)) {
     c.drawImage(cv, 0, 0, w, h);
     const { data } = c.getImageData(0, 0, w, h), now = new Uint32Array(data.buffer);
-    const palette = quantize(data, 255), index = applyPalette(data, palette);
+    // The colours come from every seventh pixel: just as good as from all of them, and twice as fast.
+    const palette = quantize(new Uint8Array(now.filter((_, i) => i % 7 === 0).buffer), 255), index = applyPalette(data, palette);
     // One extra colour means "same as the frame before". It makes the file many times smaller.
     const same = palette.push([0, 0, 0]) - 1;
     if (before) for (let i = 0; i < now.length; i++) if (now[i] === before[i]) index[i] = same;
