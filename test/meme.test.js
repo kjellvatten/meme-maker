@@ -32,6 +32,14 @@ afterEach(async () => { await page.close(); assert.deepEqual(problems, []); });
 
 const tab = name => page.click(`#tabs label:has([value=${name}])`);
 const sticker = () => page.locator('.box[aria-label=Sticker]');
+const place = () => sticker().evaluate(e => [e.style.left, e.style.top, e.style.width].map(n => Math.round(parseFloat(n))));     // in percent
+async function drag(from, to) {                          // with the mouse; from and to are [x, y]
+  await page.mouse.move(...from);
+  await page.mouse.down();
+  await page.mouse.move(...to, { steps: 3 });
+  await page.mouse.up();
+}
+const middle = async thing => { const { x, y, width, height } = await thing.boundingBox(); return [x + width / 2, y + height / 2]; };
 const typed = () => page.locator('#texts textarea').evaluateAll(all => all.map(e => e.value));
 const slide = (name, value) => page.getByRole('slider', { name }).evaluate((e, v) => { e.value = v; e.oninput(); }, value);
 async function open(file = { name: 'a.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(PICTURE) }) {
@@ -73,11 +81,8 @@ test('stickers can be dragged, and looks change the picture', async () => {
   await open();
   await tab('stickers');
   await page.getByRole('button', { name: 'Censor bar' }).click();
-  const box = await sticker().boundingBox(), view = await page.locator('#view').boundingBox();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(view.x + view.width * .75, view.y + view.height * .7, { steps: 3 });
-  await page.mouse.up();
+  const view = await page.locator('#view').boundingBox();
+  await drag(await middle(sticker()), [view.x + view.width * .75, view.y + view.height * .7]);
   await save('png');
   const seen = await inspect(({ at }) => [at(.75, .7), at(.47, .47), at(.9, .47)]);
   assert.deepEqual(seen, ['0,0,0', RED, BLUE]);
@@ -92,33 +97,77 @@ test('stickers can be dragged, and looks change the picture', async () => {
   assert.ok(await inspect(({ all }) => new Set(all).size) > colours + 50);
 });
 
-test('the text size slider makes the letters bigger, and an Å stays whole', async () => {
+test('what was touched last lies on top, and small stickers can be moved', async () => {
+  await open();
+  await tab('text');
+  await page.locator('#texts textarea').first().fill('on top');
+  await tab('stickers');
+  await page.getByRole('button', { name: 'Censor bar' }).click();
+  await slide('Size', 1);
+  const white = async () => { await save('png'); return inspect(({ white }) => white(.4, .56)); };
+  assert.equal(await white(), 0);
+  const text = page.locator('.box').first(), top = await middle(text);
+  await drag(top, await middle(sticker()));
+  assert.ok(await white() > 1000);
+
+  await drag(await middle(text), [top[0], top[1] + 300]);
+  await drag(await middle(sticker()), top);
+  await tab('styles');
+  await page.getByRole('button', { name: 'Top and bottom text' }).click();
+  await page.locator('#stage').click({ position: { x: 2, y: 2 } });
+  await sticker().click();                               // the new text boxes do not lie over it
+  await slide('Size', .05);
+  const [x, y] = await middle(sticker()), before = await place();
+  await drag([x, y], [x + 60, y]);
+  const after = await place();
+  assert.ok(after[0] > before[0] + 5 && after[2] === before[2], `${before} -> ${after}`);
+});
+
+test('the text size slider and the corner make the letters bigger, and an Å stays whole', async () => {
   await open();
   await tab('text');
   await page.locator('#texts textarea').first().fill('År');
-  const letters = async size => { await slide('Text size', size); await save('png'); return inspect(({ white }) => ({ all: white(0, .6), edge: white(0, .004) })); };
-  const small = await letters(14), big = await letters(28);
+  const letters = async () => { await save('png'); return inspect(({ white }) => ({ all: white(0, .6), edge: white(0, .004) })); };
+  const small = await letters();
+  await slide('Text size', 28);
+  const big = await letters();
   assert.ok(big.all > small.all * 3, `${small.all} -> ${big.all}`);
   assert.equal(small.edge + big.edge, 0);
+  await slide('Text size', 14);
+  const [x, y] = await middle(page.locator('.box.on .size')), half = await page.locator('.box.on').evaluate(e => e.offsetHeight / 2);
+  await drag([x, y], [x, y + half / 2]);
+  const dragged = await letters();
+  assert.ok(dragged.all > small.all * 1.8, `${small.all} -> ${dragged.all}`);
 });
 
-test('on a phone, tapping a text lets you type', async () => {
+test('on a phone, tapping a text lets you type, and only the first finger moves things', async () => {
   await page.close();
   await visit({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
   await open();
   await page.tap('.box');
   await page.keyboard.type('hello');
   assert.deepEqual(await typed(), ['hello', '']);
+  await tab('stickers');
+  await page.getByRole('button', { name: 'Red circle' }).click();
+  const [x, y] = await middle(sticker()), before = await place(), devtools = await page.context().newCDPSession(page);
+  const touch = (type, ...fingers) => devtools.send('Input.dispatchTouchEvent', { type, touchPoints: fingers.map((x, id) => ({ x, y, id })) });
+  await touch('touchStart', x - 30);
+  await touch('touchStart', x - 30, x + 30);
+  await touch('touchMove', x - 45, x + 45);
+  await touch('touchEnd');
+  const after = await place();
+  assert.ok(Math.abs(after[0] - before[0]) <= 5 && after[1] === before[1], `${before} -> ${after}`);
 });
 
-test('changing the layout keeps what was typed', async () => {
+test('changing the layout keeps texts and stickers; after a save, the next picture starts clean', async () => {
   await open();
   await tab('text');
   await page.locator('#texts textarea').nth(0).fill('one');
   await page.locator('#texts textarea').nth(1).fill('two');
   await tab('stickers');
   await page.getByRole('button', { name: 'Red circle' }).click();
-  const place = () => sticker().evaluate(e => [e.style.left, e.style.top, e.style.width].map(n => Math.round(parseFloat(n)))), before = await place();
+  await sticker().waitFor();
+  const before = await place();
   await tab('styles');
   const layout = name => page.click(`#layouts .thumb:has-text("${name}")`);
   await layout('Reaction');
@@ -130,6 +179,19 @@ test('changing the layout keeps what was typed', async () => {
   await layout('Top and bottom');
   assert.deepEqual(await typed(), ['one', 'two']);
   assert.deepEqual(await place(), before);
+  await layout('Reaction');
+  await tab('text');
+  await page.locator('#texts textarea').fill('one\ntwo\nthree');
+  await tab('styles');
+  await layout('Top and bottom');
+  assert.deepEqual(await typed(), ['one', 'two\nthree']);
+  await save('png');
+  assert.match(await page.locator('#note').innerText(), /^Saved meme.png \([\d.]+ MB\).$/);
+  await open({ name: 'b.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(PICTURE) });
+  await page.waitForFunction(() => document.querySelectorAll('.box').length === 2);
+  assert.deepEqual(await typed(), ['', '']);             // the last meme was saved, so this one starts clean
+  await save('png');
+  assert.match(await page.locator('#note').innerText(), /Empty text boxes are not in it/);
 });
 
 test('text never leaves its box', async () => {

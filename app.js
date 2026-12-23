@@ -111,6 +111,12 @@ async function use(getBlob, boxes) {
     await saving;
     if (mine !== latest) return media.close?.();                      // something else was picked in the meantime
     meme.base?.close?.();
+    const work = unsaved;
+    if (!work) {                                                       // the last meme is saved: start with a clean one
+      for (const l of [...meme.layers]) remove(l);
+      Object.assign(meme.fx, neutral);
+      $('all').checked = false;
+    }
     Object.assign(meme, { base: media, dur: media.dur || 3, trim: [0, media.dur], speed: 1, volume: 1, move: 'None' });
     if (media.video) media.video.onseeked = () => { dirty = true; };
     seek(0);
@@ -119,7 +125,9 @@ async function use(getBlob, boxes) {
     arrange(boxes ?? LAYOUTS.classic.text);
     clipControls();
     play(isMoving(meme) && playing);
+    refresh();
     thumbnails();
+    unsaved = work;                                                    // opening something is no work that could get lost
     note('');
   } catch (e) {
     if (mine === latest) note(e.message);
@@ -142,8 +150,16 @@ function add(props) {
   meme.layers.push(l);
   $('boxes').append(l.box);
   $(l.media ? 'pasted' : 'texts').append(l.card);
+  raise(l);
   changed();
   return l;
+}
+
+// What was touched last lies on top.
+let highest = 0;
+function raise(l) {
+  l.z = l.box.style.zIndex = ++highest;
+  dirty = true;
 }
 
 function remove(l) {
@@ -163,6 +179,7 @@ function discard(l) {
 function pick(l, reveal = true) {
   for (const other of meme.layers) for (const e of [other.box, other.card]) e.classList.toggle('on', other === l);
   if (!l) return;
+  raise(l);
   tab(l.media ? 'stickers' : 'text');
   if (reveal) l.card.scrollIntoView({ block: 'nearest' });
 }
@@ -178,18 +195,21 @@ function makeBox(l) {
     box.dataset.hint = l.media || l.text ? '' : l.hint;
     box.ariaLabel = l.media ? 'Sticker' : 'Text: ' + (l.text || l.hint);
   };
+  // Sets the height of a text box. The letters grow and shrink along, as a sticker does.
+  const tall = (h, start) => { l.h = limit(h, .03, 2); l.size = limit(start.size * l.h / start.h, 2, 40); };
   let moved = false;
   box.onfocus = () => pick(l);
   box.onclick = () => { if (!moved && !l.media) l.card.querySelector('textarea').focus(); };     // on pointerup, a phone would move the focus away again
   box.onpointerdown = down => {
-    if (down.button) return;
-    const grip = down.target.className, area = $('meme').getBoundingClientRect(), start = { x: l.x, y: l.y, rot: l.rot };
+    if (down.button || !down.isPrimary) return;                        // only the first finger moves things
+    const grip = down.target.className, area = $('meme').getBoundingClientRect(), start = { ...l };
     const middle = { x: area.left + l.x * area.width, y: area.top + l.y * area.height };
     const angle = e => Math.atan2(e.clientY - middle.y, e.clientX - middle.x) * 180 / Math.PI;
     moved = false;
     pick(l);
     box.setPointerCapture(down.pointerId);
     box.onpointermove = e => {
+      if (!e.isPrimary) return;
       if (!moved && Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < (e.pointerType === 'touch' ? 10 : 4)) return;
       moved = true;
       const dx = e.clientX - middle.x, dy = e.clientY - middle.y, a = l.rot * Math.PI / 180;
@@ -198,7 +218,7 @@ function makeBox(l) {
         l.rot = Math.abs(turn) < 3 ? 0 : Math.round(turn);
       } else if (grip === 'size') {
         l.w = limit(2 * Math.abs(dx * Math.cos(a) + dy * Math.sin(a)) / area.width, .03, 2);
-        if (!l.media) l.h = limit(2 * Math.abs(dy * Math.cos(a) - dx * Math.sin(a)) / area.height, .03, 2);
+        if (!l.media) tall(2 * Math.abs(dy * Math.cos(a) - dx * Math.sin(a)) / area.height, start);
       } else {
         l.x = limit(start.x + (e.clientX - down.clientX) / area.width, 0, 1);
         l.y = limit(start.y + (e.clientY - down.clientY) / area.height, 0, 1);
@@ -206,13 +226,13 @@ function makeBox(l) {
       refresh();
       changed();
     };
-    box.onpointerup = box.onpointercancel = () => { box.onpointermove = null; };
+    box.onpointerup = box.onpointercancel = up => { if (up.isPrimary) box.onpointermove = null; };
   };
   box.onkeydown = e => {
     const step = { ArrowLeft: [-.01, 0], ArrowRight: [.01, 0], ArrowUp: [0, -.01], ArrowDown: [0, .01] }[e.key];
     if (e.key === 'Delete' || e.key === 'Backspace') discard(l);
     else if (!step) return;
-    else if (e.shiftKey) { l.w = limit(l.w + step[0], .03, 2); if (!l.media) l.h = limit(l.h + step[1], .03, 2); }
+    else if (e.shiftKey) { l.w = limit(l.w + step[0], .03, 2); if (!l.media) tall(l.h + step[1], { ...l }); }
     else { l.x = limit(l.x + step[0], 0, 1); l.y = limit(l.y + step[1], 0, 1); }
     e.preventDefault();
     refresh();
@@ -252,8 +272,9 @@ const typed = () => meme.layers.filter(l => !l.media && l.text !== l.given).map(
 // Fills boxes with what was typed, so that trying another layout loses nothing: spare boxes take lines
 // from longer texts, spare texts join the last box. Boxes that come with their own text keep it.
 function fill(boxes, texts) {
-  const free = boxes.filter(box => !box.text).length, full = texts.filter(Boolean);
-  if (texts.length < free) texts = full.join('\n').split('\n');
+  const free = boxes.filter(box => !box.text).length;
+  let full = texts.filter(Boolean);
+  if (texts.length < free) texts = full = full.join('\n').split('\n');
   if (texts.length > free) texts = [...full.slice(0, free - 1), full.slice(free - 1).join('\n')];
   return boxes.map(box => ({ ...box, given: box.text, text: box.text ?? texts.shift() ?? '' }));
 }
@@ -262,6 +283,7 @@ function arrange(boxes) {
   const filled = fill(place(boxes), typed());
   for (const l of meme.layers.filter(l => !l.media)) remove(l);
   filled.forEach(add);
+  stickers().forEach(raise);                                           // or the new boxes would lie over them, out of reach
 }
 
 // Boxes that belong in the empty space above or below the picture get their place in the whole meme.
@@ -362,7 +384,8 @@ async function save(kind) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);
     unsaved = false;
-    note(warning || `Saved meme.${kind} (${(file.size / 1e6).toFixed(1)} MB).`);
+    const gaps = meme.layers.some(l => !l.media && !l.text) ? ' Empty text boxes are not in it.' : '';
+    note(warning || `Saved meme.${kind} (${(file.size / 1e6).toFixed(1)} MB).${gaps}`);
   } catch (e) {
     if (!stop.signal.aborted) note(e.message);
   }

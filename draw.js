@@ -72,7 +72,7 @@ async function paint(cv, m, t, { frame = m.base.at(t), max } = {}) {
     c.strokeStyle = m.line; c.lineWidth = W / 400;
     c.strokeRect(x - gap, y - gap, w + 2 * gap, h + 2 * gap);
   }
-  for (const l of m.layers) drawLayer(c, l, t, d, W, H);
+  for (const l of [...m.layers].sort((a, b) => (a.z ?? 0) - (b.z ?? 0))) drawLayer(c, l, t, d, W, H);
   const done = m.fx.all ? await effects(page, m.fx, t) : page;
   stamp(sized(cv, W, H), done, 0, 0, W, H);
 }
