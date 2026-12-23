@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Meme Maker</title>
+<meta name="description" content="Make memes from pictures, GIFs and videos. Everything happens in your browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23ffd60a'/%3E%3Cpath d='M7 25V8h5l4 8 4-8h5v17h-5v-8l-4 7-4-7v8z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body class="empty">
+
+<header>
+  <h1 class="impact">Meme Maker</h1>
+  <div id="save" role="group" aria-label="Save the meme">
+    <span aria-hidden="true">Save as</span>
+    <button value="png" aria-label="Save as PNG picture">PNG</button>
+    <button value="gif" aria-label="Save as GIF">GIF</button>
+    <button value="mp4" aria-label="Save as MP4 video">MP4</button>
+  </div>
+</header>
+
+<main>
+  <div id="stage">
+    <div id="hello">
+      <p class="impact">Pick a picture</p>
+      <button class="open">Open a picture, GIF or video</button>
+      <p class="impact">Make it funny</p>
+    </div>
+    <div id="meme">
+      <canvas id="view" role="img" aria-label="Your meme"></canvas>
+      <div id="boxes"></div>
+    </div>
+  </div>
+  <div id="bar" hidden>
+    <button id="play" aria-label="Pause"></button>
+    <input id="time" type="range" min="0" step="0.01" aria-label="Moment in the clip">
+    <output id="clock" for="time"></output>
+  </div>
+  <output id="note"></output>
+</main>
+
+<aside>
+  <div id="tabs" role="radiogroup" aria-label="Tools">
+    <label><input type="radio" name="tab" value="templates" checked><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6"/></svg>Templates</label>
+    <label><input type="radio" name="tab" value="styles"><svg viewBox="0 0 24 24"><path d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/></svg>Styles</label>
+    <label><input type="radio" name="tab" value="text"><svg viewBox="0 0 24 24"><path d="M5 7V4h14v3M12 4v16M9 20h6"/></svg>Text</label>
+    <label><input type="radio" name="tab" value="stickers"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14c2 3 6 3 8 0M9 9v.5M15 9v.5"/></svg>Stickers</label>
+    <label><input type="radio" name="tab" value="adjust"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg>Adjust</label>
+    <label><input type="radio" name="tab" value="video"><svg viewBox="0 0 24 24"><path d="M3 6h12v12H3zM15 10l6-3v10l-6-3z"/></svg>Video</label>
+  </div>
+
+  <section id="templates">
+    <button class="open">Open your own picture, GIF or video</button>
+    <input id="search" type="search" placeholder="Search memes" aria-label="Search memes">
+    <p id="none" hidden>No meme by that name. Try another word, or open your own picture.</p>
+    <div id="library" class="grid"></div>
+  </section>
+
+  <section id="styles">
+    <h2>Layout</h2>
+    <div id="layouts" class="grid two"></div>
+    <h2>Look</h2>
+    <div id="looks" class="grid two"></div>
+  </section>
+
+  <section id="text">
+    <button id="add-text">Add text</button>
+    <div id="texts"></div>
+  </section>
+
+  <section id="stickers">
+    <button id="add-picture">Add your own picture or GIF</button>
+    <div id="pasted"></div>
+    <div id="drawn" class="grid"></div>
+    <div id="emoji"></div>
+  </section>
+
+  <section id="adjust">
+    <p id="no-graphics" hidden>These sliders need WebGL, which is switched off in this browser. Only JPEG damage works.</p>
+    <div id="fx"></div>
+    <label class="check"><input id="all" type="checkbox">Also change the text and stickers</label>
+    <button id="reset">Reset</button>
+  </section>
+
+  <section id="video">
+    <p>Give the picture movement here, or animate a text or sticker. Then save it as a GIF or MP4.</p>
+    <div id="clip"></div>
+  </section>
+</aside>
+
+<dialog id="working">
+  <p id="making"></p>
+  <progress id="progress"></progress>
+  <button id="cancel">Cancel</button>
+</dialog>
+
+<input id="file" type="file" accept="image/*,video/*" hidden>
+<input id="sticker-file" type="file" accept="image/*" hidden>
+</body>
+</html>
