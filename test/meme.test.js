@@ -269,6 +269,19 @@ test('Cancel stops a save, and the next one works', async () => {
   await page.waitForSelector('#working', { state: 'hidden', timeout: 1000 });
   await slide('Length', .5);
   await save('mp4');
+  const [first] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => { for (const kind of ['png', 'gif']) document.querySelector(`#save [value=${kind}]`).click(); })]);
+  assert.equal(first.suggestedFilename(), 'meme.png');   // one save at a time
+  assert.equal(await page.locator('#working').isVisible(), false);
+});
+
+test('a long text is typed out before a short clip ends', async () => {
+  const same = await page.evaluate(async () => {
+    const { draw } = await import('/draw.js'), { FX, TEXT } = await import('/presets.js'), canvas = document.createElement('canvas');
+    const fx = Object.fromEntries(Object.entries(FX).map(([key, one]) => [key, one[3]])), text = 'everything is going according to plan, more or less';
+    const end = async move => { await draw(canvas, { base: { w: 600, h: 400, dur: 0, at: () => new OffscreenCanvas(1, 1) }, pad: [0, 0, 0, 0], bg: '#246', line: '', fx, move: 'None', dur: 1.2, layers: [{ ...TEXT, text, move }] }, 1.1); return canvas.toDataURL(); };
+    return await end('Typewriter') === await end('None');
+  });
+  assert.ok(same);
 });
 
 test('a GIF also moves in a Safari that cannot read its frames', async () => {
@@ -324,4 +337,8 @@ test('a video is trimmed, sped up and keeps its sound', async () => {
   assert.ok(Math.abs(video.length - .3) < .04, `length ${video.length}`);     // 0.6 seconds at double speed
   assert.ok(video.first[2] > 200 && video.first[0] < 60, `first frame ${video.first}`);
   assert.ok(video.loudest > .3 && video.loudest < .7, `loudest ${video.loudest}`);
+
+  await page.evaluate(() => { window.VideoDecoder = undefined; });            // a browser that plays videos but cannot read their frames
+  await page.setInputFiles('#file', { name: 'b.webm', mimeType: 'video/webm', buffer: Buffer.from(bytes) });
+  await page.getByText('can play that video but not edit it').waitFor();
 });

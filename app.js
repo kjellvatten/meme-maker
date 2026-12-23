@@ -365,7 +365,7 @@ function clipControls() {
 // ---------- Saving ----------
 
 const MAKE = { png: toPng, gif: toGif, mp4: toMp4 };
-for (const button of $('save').querySelectorAll('button')) button.onclick = () => { saving = save(button.value); };
+for (const button of $('save').querySelectorAll('button')) button.onclick = () => { if (!job) saving = save(button.value); };
 
 async function save(kind) {
   if (!meme.base) return note('Pick a picture first.');
@@ -376,7 +376,8 @@ async function save(kind) {
   $('making').textContent = `Making your ${kind.toUpperCase()}…`;
   $('progress').value = 0;
   $('working').oncancel = $('cancel').onclick = () => stop.abort();
-  if (kind !== 'png') $('working').showModal();
+  if (kind === 'png') note('Saving…', true);
+  else $('working').showModal();
   try {
     await document.fonts.ready;
     const file = await MAKE[kind]($('view'), meme, job, now);
@@ -405,6 +406,7 @@ $('add-text').onclick = () => { const l = add({ ...spot(), x: .5 }); pick(l); l.
 $('play').onclick = () => play(!playing);
 $('time').oninput = () => { play(false); seek(+$('time').value); };
 $('stage').onpointerdown = e => { if (!e.target.closest('.box')) pick(null); };
+$('stage').onselectstart = e => e.preventDefault();                    // Safari would select the names of the tools while you drag over them
 
 function receive(data) {
   const [file] = data.files;

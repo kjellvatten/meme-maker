@@ -50,4 +50,5 @@ inside this page would be public.
 - The template pictures come from [memegen](https://github.com/jacebrowning/memegen) and are loaded from there, not
   copied into this repository. They belong to their owners.
 - MP4 needs Chrome, Edge, Firefox on a computer, or Safari 16.4. Safari before 26 saves it without sound.
+- MP4s saved in Firefox have slightly different colours, because of its encoder.
 - There is no undo, no saved projects, and one clip at a time.

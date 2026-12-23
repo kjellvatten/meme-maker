@@ -5,6 +5,7 @@ const wave = (t, perSecond = 1) => Math.sin(2 * Math.PI * perSecond * t);   // w
 const part = n => Math.min(1, Math.max(0, n));
 
 // Where a text or sticker is, t seconds after it appears: x and y in fractions of the meme, r degrees, s scale, a opacity.
+// d is how many seconds it shows, n how many letters it has.
 export const MOVES = {
   None: () => ({}),
   Shake: t => ({ x: .008 * wave(t, 9), y: .008 * wave(t + .04, 7), r: 2 * wave(t, 8) }),
@@ -16,7 +17,7 @@ export const MOVES = {
   'Fade in': t => ({ a: part(t * 2) }),
   'Pop in': t => { const p = part(t * 3); return { s: p * (1 + .6 * Math.sin(Math.PI * p)) }; },
   'Slide in': t => ({ x: -((1 - part(t * 2)) ** 3) }),
-  Typewriter: t => ({ chars: t * 15 }),
+  Typewriter: (t, d, n) => ({ chars: t * Math.max(15, 1.3 * n / d) }),     // faster in a short clip, or the end would be missing
 };
 
 // The same for the picture itself; d is the length of the clip. The scale stays above 1 so that no edge shows.
@@ -92,7 +93,7 @@ function place(c, { x = 0, y = 0, r = 0, s = 1, a = 1 }, cx, cy, W, H, rot = 0) 
 function drawLayer(c, l, t, d, W, H) {
   const since = t - l.from * d;
   if (since < 0 || (l.to < 1 && t >= l.to * d)) return;
-  const move = MOVES[l.move](since), w = l.w * W;
+  const move = MOVES[l.move](since, (l.to - l.from) * d, l.text?.length), w = l.w * W;
   c.save();
   place(c, move, l.x * W, l.y * H, W, H, l.rot);
   if (l.media) {

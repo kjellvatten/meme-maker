@@ -73,6 +73,9 @@ async function* readGif(blob) {
   }
 }
 
+// A file for mediabunny, which reads the single frames and the sound of a video.
+const read = (M, file) => new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
+
 async function openVideo(file) {
   const video = document.createElement('video'), src = URL.createObjectURL(file);
   Object.assign(video, { playsInline: true, muted: true, preservesPitch: false, src });
@@ -91,6 +94,10 @@ async function openVideo(file) {
       await known;
     }
     if (!video.videoWidth) throw Error('This browser cannot show the picture of that video. An MP4 (H.264) file usually works.');
+    // Some browsers play videos that they cannot save. Say so now, not after all the work.
+    const input = read(await import('./lib/mediabunny.js'), file), track = await input.getPrimaryVideoTrack().catch(() => null), fine = await track?.canDecode();
+    input.dispose();
+    if (!fine) throw Error('This browser can play that video but not edit it. Try Chrome, Edge or Safari, or an MP4 (H.264) file.');
   } catch (e) {
     close();
     throw e;
@@ -189,10 +196,9 @@ async function* frames(cv, m, fps, { signal, progress }) {
 // Reads the frames from the file itself: jumping around in a <video> is slow and not exact.
 async function* videoFrames(m, count, fps) {
   const M = await import('./lib/mediabunny.js');
-  const input = new M.Input({ source: new M.BlobSource(m.base.file), formats: M.ALL_FORMATS });
+  const input = read(M, m.base.file);
   try {
     const track = await input.getPrimaryVideoTrack();
-    if (!await track?.canDecode()) throw Error('This browser can play that video but not edit it. An MP4 (H.264) file usually works.');
     const first = await track.getFirstTimestamp(), config = await track.getDecoderConfig();
     // Small videos often do not say which colours they use. A <video> assumes the old TV standard then, the decoder does not.
     if (!config.colorSpace?.matrix && m.base.h < 720) config.colorSpace = { primaries: 'smpte170m', transfer: 'smpte170m', matrix: 'smpte170m', fullRange: false };
@@ -205,7 +211,7 @@ async function* videoFrames(m, count, fps) {
 
 async function soundtrack(M, m, job) {
   if (!m.base.video || !m.volume) return null;
-  const input = new M.Input({ source: new M.BlobSource(m.base.file), formats: M.ALL_FORMATS });
+  const input = read(M, m.base.file);
   try {
     const track = await input.getPrimaryAudioTrack();
     if (!track) return null;
