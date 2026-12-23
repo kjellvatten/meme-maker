@@ -114,6 +114,7 @@ async function use(getBlob, boxes) {
     arrange(boxes ?? LAYOUTS.classic.text);
     clipControls();
     play(isMoving(meme) && playing);
+    thumbnails();
     note('');
   } catch (e) {
     if (mine === latest) note(e.message);

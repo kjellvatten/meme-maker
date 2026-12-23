@@ -30,6 +30,10 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
 OR OTHER DEALINGS IN THE SOFTWARE.
 
 
+== omggif.js ==
+omggif 1.0.10, https://github.com/deanm/omggif (copy of omggif.js with one export line added at the end)
+MIT License, (c) Dean McNamee, 2013. The full text is at the top of the file.
+
 == anton-latin.woff2, anton-latin-ext.woff2 ==
 Anton, from the npm package @fontsource/anton@5.3.1
 

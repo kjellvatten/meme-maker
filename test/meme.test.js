@@ -1,0 +1,167 @@
+// Drives the real page in Chromium and looks inside the files it saves. Needs no network.
+const { test, before, after, beforeEach, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), http = require('node:http'), path = require('node:path');
+const { chromium } = require('playwright');
+
+const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json' };
+const PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><path fill="#246" d="M0 0h600v400H0z"/><path fill="#c42" d="M0 0h300v400H0z"/></svg>';
+let server, browser, page, saved;                       // `saved` is the last saved file, served as /saved
+
+before(async () => {
+  server = http.createServer((request, answer) => {
+    const name = request.url === '/' ? '/index.html' : request.url;
+    answer.setHeader('content-type', TYPES[name.split('.').pop()] ?? 'application/octet-stream');
+    try { answer.end(name === '/saved' ? saved : fs.readFileSync(path.join(__dirname, '..', name))); } catch { answer.writeHead(404).end(); }
+  }).listen(0);
+  browser = await chromium.launch();
+});
+after(async () => { await browser.close(); server.close(); });
+
+let problems;
+beforeEach(async () => {
+  problems = [];
+  page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  page.setDefaultTimeout(10000);
+  page.on('pageerror', e => problems.push(e.message));
+  await page.route('https://raw.githubusercontent.com/**', route => route.fulfill({ contentType: 'image/svg+xml', body: PICTURE }));
+  await page.goto(`http://localhost:${server.address().port}/`);
+});
+afterEach(async () => { await page.close(); assert.deepEqual(problems, []); });
+
+const tab = name => page.click(`#tabs label:has([value=${name}])`);
+const typed = () => page.locator('#texts textarea').evaluateAll(all => all.map(e => e.value));
+const slide = (label, value) => page.locator('.field', { hasText: label }).locator('visible=true').locator('input').evaluate((e, v) => { e.value = v; e.oninput(); }, value);
+async function open(file = { name: 'a.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(PICTURE) }) {
+  await page.setInputFiles('#file', file);
+  await page.waitForSelector('body:not(.empty)');
+}
+async function save(kind) {
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click(`#save [value=${kind}]`)]);
+  assert.equal(download.suggestedFilename(), 'meme.' + kind);
+  saved = fs.readFileSync(await download.path());
+  return saved;
+}
+
+test('a template gets its text boxes, and the text is in the PNG', async () => {
+  await page.fill('#search', 'two buttons');
+  await page.click('#library .thumb:not([hidden])');
+  await page.waitForSelector('body:not(.empty)');
+  await tab('text');
+  assert.equal((await typed()).length, 3);
+  await page.locator('#texts textarea').nth(2).fill('hello');
+  const file = await save('png');
+  assert.equal(file.readUInt32BE(16), 800);              // a 600 pixel picture grows to 800
+  const white = await page.evaluate(async () => {
+    const picture = await createImageBitmap(await (await fetch('/saved')).blob()), c = new OffscreenCanvas(picture.width, picture.height).getContext('2d');
+    c.drawImage(picture, 0, 0);
+    const count = (y, h) => { const { data } = c.getImageData(0, y, picture.width, h); let n = 0; for (let i = 0; i < data.length; i += 4) n += data[i] + data[i + 1] + data[i + 2] > 740; return n; };
+    return { top: count(0, 300), bottom: count(400, picture.height - 400) };
+  });
+  assert.equal(white.top, 0);                            // empty boxes leave nothing in the picture
+  assert.ok(white.bottom > 1000);
+});
+
+test('changing the layout keeps what was typed', async () => {
+  await open();
+  await tab('text');
+  await page.locator('#texts textarea').nth(0).fill('one');
+  await page.locator('#texts textarea').nth(1).fill('two');
+  await tab('styles');
+  const layout = name => page.click(`#layouts .thumb:has-text("${name}")`);
+  await layout('Reaction');
+  assert.deepEqual(await typed(), ['one\ntwo']);
+  await layout('Breaking');
+  assert.deepEqual(await typed(), ['one', 'two', 'Breaking news', 'Live']);
+  await layout('Top and bottom');
+  assert.deepEqual(await typed(), ['one', 'two']);
+});
+
+test('text never leaves its box', async () => {
+  const bad = await page.evaluate(async () => {
+    const { fit } = await import('/draw.js'), c = document.createElement('canvas').getContext('2d'), bad = [];
+    for (const text of ['a', 'hello world', 'one\ntwo\nthree', 'Donaudampfschifffahrtsgesellschaft', 'a rather long line that has to be wrapped a few times '.repeat(5)])
+      for (const [w, h] of [[500, 100], [100, 500], [60, 20]]) {
+        const { size, lines } = fit(c, text, '% sans-serif', w, h, 90);
+        if (size > 90 || lines.some(line => c.measureText(line).width > w) || lines.length * size > h) bad.push([text, w, h, size]);
+      }
+    return bad;
+  });
+  assert.deepEqual(bad, []);
+});
+
+test('a still picture with movement becomes a GIF', async () => {
+  await open();
+  await tab('video');
+  await page.locator('#clip select').selectOption('Pan across');
+  await slide('Length', 1.4);
+  await save('gif');
+  const gif = await page.evaluate(async () => {
+    const decoder = new ImageDecoder({ data: await (await fetch('/saved')).arrayBuffer(), type: 'image/gif' });
+    await decoder.tracks.ready;
+    const middle = async frameIndex => {                 // where the red half ends
+      const { image } = await decoder.decode({ frameIndex }), c = new OffscreenCanvas(image.displayWidth, 1).getContext('2d');
+      c.drawImage(image, 0, -10);
+      const { data } = c.getImageData(0, 0, image.displayWidth, 1);
+      let x = 0; while (data[x * 4] > data[x * 4 + 2]) x++;
+      return x / image.displayWidth;
+    };
+    return { frames: decoder.tracks.selectedTrack.frameCount, first: await middle(0), last: await middle(19) };
+  });
+  assert.equal(gif.frames, 20);                          // 1.4 seconds at 70 ms
+  assert.ok(gif.first > .6 && gif.last < .4, JSON.stringify(gif));
+});
+
+test('a GIF also moves in a Safari that cannot read its frames', async () => {
+  const seen = await page.evaluate(async () => {
+    const { open } = await import('/media.js'), { GIFEncoder } = await import('/lib/gifenc.js'), gif = GIFEncoder();
+    const RED = 0, BLUE = 1, SAME = 2, palette = [[255, 0, 0], [0, 0, 255], [0, 0, 0]], see = { transparent: true, transparentIndex: SAME };
+    gif.writeFrame(new Uint8Array([RED, RED]), 2, 1, { palette, delay: 100, dispose: 1 });
+    gif.writeFrame(new Uint8Array([BLUE, SAME]), 2, 1, { palette, delay: 200, dispose: 3, ...see });       // 3: put back what was there before
+    gif.writeFrame(new Uint8Array([SAME, BLUE]), 2, 1, { palette, delay: 100, dispose: 2, ...see });       // 2: wipe
+    gif.writeFrame(new Uint8Array([SAME, RED]), 2, 1, { palette, delay: 100, ...see });
+    gif.finish();
+    window.ImageDecoder = undefined;
+    const media = await open(new Blob([gif.bytes()], { type: 'image/gif' })), c = new OffscreenCanvas(2, 1).getContext('2d');
+    const at = t => { c.clearRect(0, 0, 2, 1); c.drawImage(media.at(t), 0, 0); return [...c.getImageData(0, 0, 2, 1).data].join(); };
+    return [media.dur.toFixed(2), at(.05), at(.25), at(.35), at(.45)];
+  });
+  const red = '255,0,0,255', blue = '0,0,255,255', clear = '0,0,0,0';
+  assert.deepEqual(seen, ['0.50', `${red},${red}`, `${blue},${red}`, `${red},${blue}`, `${clear},${red}`]);
+});
+
+test('a video is trimmed, sped up and keeps its sound', async () => {
+  // Record 2 seconds: red, then blue, with a tone. Recordings like this do not know their own length.
+  const bytes = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas'), c = canvas.getContext('2d'), sound = new AudioContext(), tone = sound.createOscillator(), out = sound.createMediaStreamDestination();
+    tone.connect(out); tone.start();
+    const recorder = new MediaRecorder(new MediaStream([...canvas.captureStream(30).getTracks(), ...out.stream.getTracks()]), { mimeType: 'video/webm' }), parts = [];
+    recorder.ondataavailable = e => parts.push(e.data);
+    recorder.start();
+    const start = performance.now();
+    await new Promise(done => (function paint() {
+      const t = performance.now() - start;
+      c.fillStyle = t < 1000 ? '#f00' : '#00f'; c.fillRect(0, 0, 300, 150);
+      t < 2000 ? requestAnimationFrame(paint) : done();
+    })());
+    await new Promise(done => { recorder.onstop = done; recorder.stop(); });
+    return [...new Uint8Array(await new Blob(parts).arrayBuffer())];
+  });
+  await open({ name: 'a.webm', mimeType: 'video/webm', buffer: Buffer.from(bytes) });
+  await tab('video');
+  await slide('Start', 1.2);
+  await slide('End', 1.8);
+  await slide('Speed', 2);
+  await save('mp4');
+  const video = await page.evaluate(async () => {
+    const M = await import('/lib/mediabunny.js'), input = new M.Input({ source: new M.BlobSource(await (await fetch('/saved')).blob()), formats: M.ALL_FORMATS });
+    const track = await input.getPrimaryVideoTrack(), sound = await input.getPrimaryAudioTrack();
+    const { canvas } = await new M.CanvasSink(track).getCanvas(0);
+    let loudest = 0;
+    for await (const { buffer } of new M.AudioBufferSink(sound).buffers()) for (const n of buffer.getChannelData(0)) loudest = Math.max(loudest, n);
+    return { length: await track.computeDuration(), first: [...canvas.getContext('2d').getImageData(20, 20, 1, 1).data], loudest };
+  });
+  assert.ok(Math.abs(video.length - .3) < .04, `length ${video.length}`);     // 0.6 seconds at double speed
+  assert.ok(video.first[2] > 200 && video.first[0] < 60, `first frame ${video.first}`);
+  assert.ok(video.loudest > .3, `loudest ${video.loudest}`);
+});

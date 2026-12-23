@@ -159,7 +159,7 @@ const FRAGMENT = `#version 300 es
 precision highp float;
 uniform sampler2D img;
 uniform vec2 size;
-uniform float seed, bright, contrast, sat, hue, blur, sharp, noise, pixel;
+uniform float unit, seed, bright, contrast, sat, hue, blur, sharp, noise, pixel;
 in vec2 uv;
 out vec4 color;
 vec3 soft(vec2 p, float radius) {            // weighted average of the area around p
@@ -173,12 +173,12 @@ vec3 soft(vec2 p, float radius) {            // weighted average of the area aro
 void main() {
   vec2 p = pixel > 1. ? (floor(uv * size / pixel) + .5) * pixel / size : uv;
   vec3 c = blur > 0. ? soft(p, blur) : textureLod(img, p, pixel > 1. ? log2(pixel) : 0.).rgb;
-  if (sharp > 0.) c += (c - soft(p, 3.)) * sharp;
+  if (sharp > 0.) c += (c - soft(p, 3. * unit)) * sharp;
   c = (c * bright - .5) * contrast + .5;
   c = mix(vec3(dot(c, vec3(.299, .587, .114))), c, sat);
   vec3 axis = vec3(.57735);
   c = c * cos(hue) + cross(axis, c) * sin(hue) + axis * dot(axis, c) * (1. - cos(hue));
-  c += (fract(sin(dot(floor(gl_FragCoord.xy / 2.) + seed, vec2(12.9898, 78.233))) * 43758.5453) - .5) * noise;
+  c += (fract(sin(dot(floor(gl_FragCoord.xy / 2. / unit) + seed, vec2(12.9898, 78.233))) * 43758.5453) - .5) * noise;
   color = vec4(clamp(c, 0., 1.), 1);
 }`;
 
@@ -210,7 +210,7 @@ function shade(src, fx, t) {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
   gl.generateMipmap(gl.TEXTURE_2D);
   const values = {
-    seed: t % 60, bright: fx.bright / 100, contrast: fx.contrast / 100, sat: fx.sat / 100, hue: fx.hue * Math.PI / 180,
+    unit, seed: t % 60, bright: fx.bright / 100, contrast: fx.contrast / 100, sat: fx.sat / 100, hue: fx.hue * Math.PI / 180,
     blur: fx.blur * .3 * unit, sharp: fx.sharp / 25, noise: fx.noise / 100, pixel: fx.pixel * .6 * unit,
   };
   for (const name in values) gl.uniform1f(gl.getUniformLocation(program, name), values[name]);

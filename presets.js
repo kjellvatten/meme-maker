@@ -67,7 +67,7 @@ export const LAYOUTS = {
 export const LOOKS = {
   plain: { name: 'Plain' },
   fried: { name: 'Deep-fried', bright: 108, contrast: 190, sat: 330, sharp: 60, noise: 25, jpeg: 60, all: true },
-  jpeg: { name: 'Needs more JPEG', jpeg: 95, all: true },
+  jpeg: { name: 'Needs more JPEG', jpeg: 78, all: true },
   gray: { name: 'Black and white', sat: 0, contrast: 130 },
   pixel: { name: 'Pixels', pixel: 25, sat: 130 },
 };

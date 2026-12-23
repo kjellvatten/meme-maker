@@ -22,34 +22,55 @@ async function openPicture(blob) {
 }
 
 // GIFs, and animated WebP and PNG files.
-// shortcut: Safari before 27.3 has no ImageDecoder, so GIFs stand still there; add a GIF reader if that matters.
 async function openAnimation(blob) {
-  if (!window.ImageDecoder || !blob.type.startsWith('image/') || !await ImageDecoder.isTypeSupported(blob.type)) return null;
-  const decoder = new ImageDecoder({ data: await blob.arrayBuffer(), type: blob.type }), frames = [];
-  let dur = 0;
+  const frames = [];
+  let dur = 0, big = false;
   try {
-    await decoder.tracks.ready;
-    const { animated, frameCount } = decoder.tracks.selectedTrack;
-    if (!animated) return null;
-    for (let i = 0; i < frameCount; i++) {
-      const { image } = await decoder.decode({ frameIndex: i });
+    for await (const { picture, seconds, count } of window.ImageDecoder ? readAnimation(blob) : readGif(blob)) {
       // shortcut: every frame stays in memory, about 600 MB at this limit; decode on demand if people need longer GIFs.
-      if (image.displayWidth * image.displayHeight * frameCount > 15e7) { image.close(); throw new RangeError('That GIF is too big to edit here. Try a shorter or smaller one.'); }
-      dur += image.duration > 10000 ? image.duration / 1e6 : .1;        // browsers play "no delay" as a tenth of a second
-      frames.push({ end: dur, picture: await createImageBitmap(image) });
-      image.close();
+      big = picture.width * picture.height * count > 15e7;
+      if (big) break;
+      dur += seconds > .01 ? seconds : .1;                                // browsers play "no delay" as a tenth of a second
+      frames.push({ end: dur, picture });
     }
-  } catch (e) {
-    if (e instanceof RangeError) throw e;
-    return null;                                                          // damaged: let openPicture have a go
-  } finally {
-    decoder.close();
-  }
+  } catch {}                                                              // damaged: keep the frames before that point
+  if (big) throw Error('That GIF is too big to edit here. Try a shorter or smaller one.');
+  if (!frames.length) return null;
   const { width: w, height: h } = frames[0].picture;
   return {
     w, h, dur, at: t => (frames.find(f => t % dur < f.end) ?? frames.at(-1)).picture,
     close() { for (const f of frames) f.picture.close(); },
   };
+}
+
+async function* readAnimation(blob) {
+  if (!blob.type.startsWith('image/') || !await ImageDecoder.isTypeSupported(blob.type)) return;
+  const decoder = new ImageDecoder({ data: await blob.arrayBuffer(), type: blob.type });
+  try {
+    await decoder.tracks.ready;
+    const { animated, frameCount: count } = decoder.tracks.selectedTrack;
+    for (let i = 0; animated && i < count; i++) {
+      const { image } = await decoder.decode({ frameIndex: i }), seconds = image.duration / 1e6, picture = await createImageBitmap(image);
+      image.close();
+      yield { picture, seconds, count };
+    }
+  } finally {
+    decoder.close();
+  }
+}
+
+// For Safari before 27.3, which has no ImageDecoder.
+async function* readGif(blob) {
+  if (blob.type !== 'image/gif') return;
+  const { GifReader } = await import('./lib/omggif.js');
+  const gif = new GifReader(new Uint8Array(await blob.arrayBuffer())), count = gif.numFrames(), image = new ImageData(gif.width, gif.height);
+  for (let i = 0; count > 1 && i < count; i++) {
+    const { x, y, width, height, delay, disposal } = gif.frameInfo(i), before = disposal === 3 && image.data.slice();
+    gif.decodeAndBlitFrameRGBA(i, image.data);
+    yield { picture: await createImageBitmap(image), seconds: delay / 100, count };
+    if (disposal === 3) image.data.set(before);
+    if (disposal === 2) for (let row = y; row < y + height; row++) image.data.fill(0, (row * gif.width + x) * 4, (row * gif.width + x + width) * 4);
+  }
 }
 
 async function openVideo(file) {
@@ -127,7 +148,7 @@ export async function toMp4(cv, m, job) {
   try {
     await out.start();
     await track?.add(sound);
-    for await (const i of frames(cv, m, FPS, job, M)) await pictures.add(i / FPS, 1 / FPS);
+    for await (const i of frames(cv, m, FPS, job)) await pictures.add(i / FPS, 1 / FPS);
     await out.finalize();
   } catch (e) {
     await out.cancel().catch(() => {});
@@ -136,6 +157,13 @@ export async function toMp4(cv, m, job) {
   if (sound && !soundCodec) job.warn('Saved without sound, because this browser cannot add it.');
   return new Blob([out.target.buffer], { type: 'video/mp4' });
 }
+
+// Lets the page react in between. Not setTimeout: behind another tab that waits a whole second every time.
+const breathe = () => new Promise(done => {
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => { port1.close(); done(); };
+  port2.postMessage(0);
+});
 
 // Draws the whole clip on cv, one frame after another.
 async function* frames(cv, m, fps, { signal, progress }) {
@@ -148,7 +176,7 @@ async function* frames(cv, m, fps, { signal, progress }) {
       await draw(cv, m, i / fps, shots ? { frame: (await shots.next()).value } : {});
       yield i;
       progress((i + 1) / count);
-      if (performance.now() - rest > 50) { await new Promise(done => setTimeout(done)); rest = performance.now(); }   // keeps the page alive
+      if (performance.now() - rest > 50) { await breathe(); rest = performance.now(); }
     }
   } finally {
     await shots?.return();
