@@ -194,12 +194,12 @@ function makeBox(l) {
       aspectRatio: l.media ? l.media.w / l.media.h : 'auto', rotate: l.rot + 'deg',
     });
     if (!l.media) {
-      const { wide, high } = l.text && !l.bg ? measure(meme, l) : { wide: [100], high: 100 };
+      const { wide, high } = l.text.trim() && !l.bg ? measure(meme, l) : { wide: [100], high: 100 };
       const lines = wide.map((w, i) => `width: ${w}%; height: ${high}%; top: ${50 + (i - wide.length / 2) * high}%; left: ${{ left: 2.5, center: 50 - w / 2, right: 97.5 - w }[l.align]}%`);
-      if (lines.join() !== areas) letters.replaceChildren(...lines.map(style => h('b', { style })));      // not during a drag: the finger is on one of them
+      if (lines.join() !== areas) letters.replaceChildren(...lines.filter((_, i) => wide[i]).map(style => h('b', { style })));      // not during a drag: the finger is on one of them
       areas = lines.join();
     }
-    box.dataset.hint = l.media || l.text ? '' : l.hint;
+    box.dataset.hint = l.media || l.text.trim() ? '' : l.hint;
     box.ariaLabel = l.media ? 'Sticker' : 'Text: ' + (l.text || l.hint);
   };
   // Sets the height of a text box. The letters grow and shrink along, as a sticker does.
@@ -392,7 +392,7 @@ async function save(kind) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);
     unsaved = false;
-    const gaps = meme.layers.some(l => !l.media && !l.text) ? ' The example texts are not in it.' : '';
+    const gaps = meme.layers.some(l => !l.media && !l.text.trim()) ? ' The example texts are not in it.' : '';
     note(warning || `Saved meme.${kind} (${(file.size / 1e6).toFixed(1)} MB).${gaps}`);
   } catch (e) {
     if (!stop.signal.aborted) note(e.message);
@@ -428,7 +428,7 @@ document.ondrop = e => { if (forField(e, e.dataTransfer)) return; e.preventDefau
 document.onpaste = e => { if (!forField(e, e.clipboardData)) receive(e.clipboardData); };
 window.onbeforeunload = e => { if (meme.base && unsaved) e.preventDefault(); };
 document.onvisibilitychange = () => { if (document.hidden && meme.base) play(false); };
-document.fonts.onloadingdone = () => { dirty = true; };
+document.fonts.onloadingdone = () => { dirty = true; for (const l of meme.layers) l.show(); };
 
 for (const [name, svg] of Object.entries(STICKERS)) {
   $('drawn').append(h('button', { className: 'thumb', onclick: () => sticker(() => open(new Blob([svg], { type: 'image/svg+xml' }))) },
