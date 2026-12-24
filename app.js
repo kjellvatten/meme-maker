@@ -194,13 +194,13 @@ function makeBox(l) {
       aspectRatio: l.media ? l.media.w / l.media.h : 'auto', rotate: l.rot + 'deg',
     });
     if (!l.media) {
-      const { wide, high } = l.text.trim() && !l.bg ? measure(meme, l) : { wide: [100], high: 100 };
-      const lines = wide.map((w, i) => `width: ${w}%; height: ${high}%; top: ${50 + (i - wide.length / 2) * high}%; left: ${{ left: 2.5, center: 50 - w / 2, right: 97.5 - w }[l.align]}%`);
+      const { wide, high, side = l.align } = l.text.trim() && !l.bg ? measure(meme, l) : { wide: [100], high: 100, side: 'center' };
+      const lines = wide.map((w, i) => `width: ${w}%; height: ${high}%; top: ${50 + (i - wide.length / 2) * high}%; left: ${{ left: 2.5, center: 50 - w / 2, right: 97.5 - w }[side]}%`);
       if (lines.join() !== areas) letters.replaceChildren(...lines.filter((_, i) => wide[i]).map(style => h('b', { style })));      // not during a drag: the finger is on one of them
       areas = lines.join();
     }
     box.dataset.hint = l.media || l.text.trim() ? '' : l.hint;
-    box.ariaLabel = l.media ? 'Sticker' : 'Text: ' + (l.text || l.hint);
+    box.ariaLabel = l.media ? 'Sticker' : 'Text: ' + (l.text.trim() || l.hint);
   };
   // Sets the height of a text box. The letters grow and shrink along, as a sticker does.
   const tall = (h, start) => { l.h = limit(h, .03, 2); l.size = limit(start.size * l.h / start.h, 2, 40); };
@@ -280,7 +280,7 @@ const typed = () => meme.layers.filter(l => !l.media && l.text !== l.given).map(
 // from longer texts, spare texts join the last box. Boxes that come with their own text keep it.
 function fill(boxes, texts) {
   const free = boxes.filter(box => !box.text).length;
-  let full = texts.filter(Boolean);
+  let full = texts.filter(text => text.trim());
   if (texts.length < free) texts = full = full.join('\n').split('\n');
   if (texts.length > free) texts = [...full.slice(0, free - 1), full.slice(free - 1).join('\n')];
   return boxes.map(box => ({ ...box, given: box.text, text: box.text ?? texts.shift() ?? '' }));
