@@ -156,10 +156,12 @@ const wrap = (text, fits) => text.split('\n').flatMap(paragraph => {
 
 const ruler = canvas().getContext('2d');
 
-// The size that the letters of l really have, in percent of the meme's shorter side. A small box makes them smaller than l.size.
-export function letterSize(m, l) {
-  const { W, H } = layout(m), unit = Math.min(W, H) / 100;
-  return fit(ruler, CASES[l.case][1](l.text || l.hint), FONTS[l.font][1], l.w * W * FILL, l.h * H * FILL, l.size * unit).size / unit;
+// What the letters of l really look like. size: in percent of the meme's shorter side; a small box makes them smaller than l.size.
+// wide and high: in percent of the box.
+export function measure(m, l) {
+  const { W, H } = layout(m), unit = Math.min(W, H) / 100, w = l.w * W, h = l.h * H;
+  const { size, lines } = fit(ruler, CASES[l.case][1](l.text || l.hint), FONTS[l.font][1], w * FILL, h * FILL, l.size * unit);
+  return { size: size / unit, wide: Math.max(...lines.map(s => ruler.measureText(s).width)) / w * 100, high: lines.length * size * LINE / h * 100 };
 }
 
 // Sets the size of the letters, and makes the box large enough for them.

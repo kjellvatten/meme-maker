@@ -1,4 +1,4 @@
-import { canShade, draw, duration, isMoving, layout, letterSize, MOVES, PICTURE_MOVES, setLetterSize } from './draw.js';
+import { canShade, draw, duration, isMoving, layout, measure, MOVES, PICTURE_MOVES, setLetterSize } from './draw.js';
 import { emoji, open, toGif, toMp4, toPng } from './media.js';
 import { CASES, EMOJI, FONTS, FX, LAYOUTS, LOOKS, STICKER, STICKERS, TEXT } from './presets.js';
 
@@ -185,36 +185,31 @@ function pick(l, reveal = true) {
 }
 
 function makeBox(l) {
-  const box = h('div', { className: 'box', tabIndex: 0, role: 'group', title: 'Drag to move. Arrow keys move it, Shift and arrow keys resize it, Delete removes it.' },
-    h('i', { className: 'turn' }), h('i', { className: 'size' }));
+  const letters = h('b'), box = h('div', { className: l.media ? 'box' : 'box text', tabIndex: 0, role: 'group', title: 'Drag to move. Arrow keys move it, Shift and arrow keys resize it, Delete removes it.' },
+    ...(l.media ? [] : [letters]), h('i', { className: 'turn' }), h('i', { className: 'size' }));
   l.show = () => {
     Object.assign(box.style, {
       left: l.x * 100 + '%', top: l.y * 100 + '%', width: l.w * 100 + '%', height: l.media ? 'auto' : l.h * 100 + '%',
       aspectRatio: l.media ? l.media.w / l.media.h : 'auto', rotate: l.rot + 'deg',
     });
+    if (!l.media) {
+      const { wide, high } = l.text && !l.bg ? measure(meme, l) : { wide: 100, high: 100 };
+      Object.assign(letters.style, { width: wide + '%', height: high + '%', top: 50 - high / 2 + '%', left: { left: 2.5, center: 50 - wide / 2, right: 97.5 - wide }[l.align] + '%' });
+    }
     box.dataset.hint = l.media || l.text ? '' : l.hint;
     box.ariaLabel = l.media ? 'Sticker' : 'Text: ' + (l.text || l.hint);
   };
   // Sets the height of a text box. The letters grow and shrink along, as a sticker does.
   const tall = (h, start) => { l.h = limit(h, .03, 2); l.size = limit(start.size * l.h / start.h, 2, 40); };
-  let moved = false, typing = false, seen;                             // seen: the text at the last click on it
+  let moved = false;
   box.onfocus = () => pick(l);
-  // On click, because on pointerup a phone would move the focus away again. A text box is see-through and may cover a smaller
-  // sticker, so a second click without typing in between picks that one. A double click does not: people do that to type.
-  box.onclick = e => {
-    if (moved || l.media) return;
-    const size = other => other.offsetWidth * other.offsetHeight;
-    const under = typing && seen === l.text && e.detail < 2 && document.elementsFromPoint(e.clientX, e.clientY).find(other => other.ariaLabel === 'Sticker' && size(other) < size(box));
-    seen = l.text;
-    (under || l.card.querySelector('textarea')).focus();
-  };
+  box.onclick = () => { if (!moved && !l.media) l.card.querySelector('textarea').focus(); };     // on pointerup, a phone would move the focus away again
   box.onpointerdown = down => {
     if (down.button || !down.isPrimary) return;                        // only the first finger moves things
     const grip = down.target.className, area = $('meme').getBoundingClientRect(), start = { ...l };
     const middle = { x: area.left + l.x * area.width, y: area.top + l.y * area.height };
     const angle = e => Math.atan2(e.clientY - middle.y, e.clientX - middle.x) * 180 / Math.PI;
     moved = false;
-    typing = document.activeElement === l.card.querySelector('textarea');
     pick(l);
     box.setPointerCapture(down.pointerId);
     box.onpointermove = e => {
@@ -252,7 +247,7 @@ function makeBox(l) {
 
 function makeCard(l) {
   const when = n => seconds(n * duration(meme));
-  const letters = { get size() { return letterSize(meme, l); }, set size(size) { setLetterSize(meme, l, size); } };
+  const letters = { get size() { return measure(meme, l).size; }, set size(size) { setLetterSize(meme, l, size); } };
   const card = h('div', { className: 'card' });
   if (!l.media) {
     const text = h('textarea', { rows: 2, value: l.text, placeholder: l.hint, ariaLabel: 'Text' });

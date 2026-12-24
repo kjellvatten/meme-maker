@@ -124,13 +124,22 @@ test('what was touched last lies on top, and small stickers can be moved', async
   await drag(await middle(sticker()), top);
   await tab('styles');
   await page.getByRole('button', { name: 'Top and bottom text' }).click();
-  await page.locator('#stage').click({ position: { x: 2, y: 2 } });
   await sticker().click();                               // the new text boxes do not lie over it
-  assert.ok(await page.locator('#pasted .card.on').isVisible());
-  await slide('Size', .3);
-  await text.click({ position: { x: 20, y: 20 } });
-  await sticker().click({ force: true });                // the text was touched last and lies over it: a second click gets through
-  assert.ok(await page.locator('#pasted .card.on').isVisible());
+  const picked = () => page.locator('#pasted .card.on').isVisible(), beside = () => page.locator('#stage').click({ position: { x: 2, y: 2 } });
+  assert.ok(await picked());
+  await slide('Size', .2);
+  await drag(top, [top[0] - 250, top[1]]);
+  await text.click();                                    // on its letters
+  await beside();
+  assert.ok(!await picked());
+  await sticker().click();                               // beside the letters, where the text box is see-through
+  assert.ok(await picked());
+  const empty = page.locator('.box:not([data-hint=""])');
+  await drag(await middle(sticker()), await middle(empty));
+  await empty.click({ position: { x: 20, y: 40 } });
+  await beside();
+  await sticker().click();                               // an empty text box lies below the stickers
+  assert.ok(await picked());
   await slide('Size', .05);
   const [x, y] = await middle(sticker()), before = await place();
   await drag([x, y], [x + 60, y]);
