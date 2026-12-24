@@ -185,16 +185,19 @@ function pick(l, reveal = true) {
 }
 
 function makeBox(l) {
-  const letters = h('b'), box = h('div', { className: l.media ? 'box' : 'box text', tabIndex: 0, role: 'group', title: 'Drag to move. Arrow keys move it, Shift and arrow keys resize it, Delete removes it.' },
+  const letters = h('span'), box = h('div', { className: l.media ? 'box' : 'box text', tabIndex: 0, role: 'group', title: 'Drag to move. Arrow keys move it, Shift and arrow keys resize it, Delete removes it.' },
     ...(l.media ? [] : [letters]), h('i', { className: 'turn' }), h('i', { className: 'size' }));
+  let areas;
   l.show = () => {
     Object.assign(box.style, {
       left: l.x * 100 + '%', top: l.y * 100 + '%', width: l.w * 100 + '%', height: l.media ? 'auto' : l.h * 100 + '%',
       aspectRatio: l.media ? l.media.w / l.media.h : 'auto', rotate: l.rot + 'deg',
     });
     if (!l.media) {
-      const { wide, high } = l.text && !l.bg ? measure(meme, l) : { wide: 100, high: 100 };
-      Object.assign(letters.style, { width: wide + '%', height: high + '%', top: 50 - high / 2 + '%', left: { left: 2.5, center: 50 - wide / 2, right: 97.5 - wide }[l.align] + '%' });
+      const { wide, high } = l.text && !l.bg ? measure(meme, l) : { wide: [100], high: 100 };
+      const lines = wide.map((w, i) => `width: ${w}%; height: ${high}%; top: ${50 + (i - wide.length / 2) * high}%; left: ${{ left: 2.5, center: 50 - w / 2, right: 97.5 - w }[l.align]}%`);
+      if (lines.join() !== areas) letters.replaceChildren(...lines.map(style => h('b', { style })));      // not during a drag: the finger is on one of them
+      areas = lines.join();
     }
     box.dataset.hint = l.media || l.text ? '' : l.hint;
     box.ariaLabel = l.media ? 'Sticker' : 'Text: ' + (l.text || l.hint);

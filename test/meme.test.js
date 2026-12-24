@@ -140,6 +140,15 @@ test('what was touched last lies on top, and small stickers can be moved', async
   await beside();
   await sticker().click();                               // an empty text box lies below the stickers
   assert.ok(await picked());
+  await tab('text');
+  await page.locator('#texts textarea').first().fill('a long first line\nb');
+  const { x: left, y: above, width, height } = await text.boundingBox();
+  await drag(await middle(sticker()), [left + width / 2 + 100, above + height * .75]);
+  await beside();
+  await text.click();
+  await beside();
+  await sticker().click();                               // beside the short second line
+  assert.ok(await picked());
   await slide('Size', .05);
   const [x, y] = await middle(sticker()), before = await place();
   await drag([x, y], [x + 60, y]);

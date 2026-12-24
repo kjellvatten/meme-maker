@@ -64,6 +64,7 @@ main { overflow: clip; position: relative; display: flex; flex-direction: column
 /* Beside its letters a text box is see-through, for the mouse too, so that a sticker there can be picked. An empty one lies below the stickers. */
 .text:not(.on) { pointer-events: none; }
 .text:not(.on, [data-hint='']) { z-index: 0 !important; }
+.text span { display: contents; }
 .box b { position: absolute; pointer-events: auto; box-sizing: content-box; padding: 8px; margin: -8px; }
 .box i { display: none; position: absolute; width: 22px; height: 22px; border-radius: 50%; background: var(--hot) center / 14px; border: 2px solid #000; touch-action: none; }
 .box i::after { content: ''; position: absolute; inset: -20px 0 0 -20px; }                       /* easier to hit with a finger; outwards, so that small stickers can still be moved */
